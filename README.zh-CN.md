@@ -8,7 +8,7 @@
 |---|---|
 | **用在哪** | Omarchy 里的任何应用，文字输入到当前光标 |
 | **怎么转写** | 通过 Codex Desktop 协议使用 ChatGPT/Codex 云端转写 |
-| **需要什么** | Omarchy 4.x、Voxtype、已登录的 Codex CLI、`ffmpeg` |
+| **需要什么** | Omarchy 4.x、Voxtype、已登录的 Codex CLI |
 | **不需要什么** | 本地 Whisper/ASR、GPU、付费 API Key |
 
 ## 环境要求
@@ -16,7 +16,7 @@
 - **Omarchy 4.x**（Arch Linux / Hyprland / Wayland）
 - 已安装并运行 **Voxtype**：*Install › AI › Dictation › Voxtype*；用 `systemctl --user is-active voxtype` 检查
 - **Codex CLI 已登录 ChatGPT**：运行一次 `codex login`；使用现有的 ChatGPT 订阅登录（`~/.codex/auth.json`），不需要 OpenAI API Key
-- **`ffmpeg`、`jq`、`curl`、`python3`**：Omarchy 默认自带
+- **`jq`、`curl`、`python3`**：Omarchy 默认自带（不再需要 `ffmpeg`）
 - **`parec`**（PipeWire/PulseAudio）：可选，用于 48 kHz 全频采集；缺少时回退到 Voxtype 的 16 kHz WAV
 - 需要能访问 ChatGPT 的网络；不会安装或启动任何本地 ASR 模型，也不使用 GPU
 

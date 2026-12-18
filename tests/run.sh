@@ -139,6 +139,9 @@ check "shortcuts remove and none clear lists" bash -c "$(declare -f sc); T='$T';
 check "shortcuts dispatch through justsay CLI" bash -c "XDG_CONFIG_HOME='$T/scfg' XDG_RUNTIME_DIR='$T/srt' JUSTSAY_SKIP_HYPR_RELOAD=1 JUSTSAY_BIN_HOME='$T/sbin' '$ROOT/bin/justsay' shortcuts preset default >/dev/null && jq -e '.push_to_talk == [\"right-alt\"] and .toggle == [\"alt+space\"]' '$T/scfg/justsay/shortcuts.json'"
 check "generated shortcuts Lua parses" bash -c "command -v luajit >/dev/null || exit 0; luajit -bl '$T/scfg/justsay/shortcuts.lua' >/dev/null"
 
+echo "# bridge (offline)"
+check "bridge WAV header and keep-alive reuse" python3 -I -B "$ROOT/tests/bridge-test.py"
+
 echo "# plugin manifest"
 if command -v omarchy-plugin-validate >/dev/null; then
   check "omarchy plugin validate" omarchy-plugin-validate "$ROOT"
@@ -146,7 +149,7 @@ else
   check "manifest is valid JSON" jq -e '.schemaVersion == 1 and .id == "justsay"' "$ROOT/manifest.json"
 fi
 check "bash syntax" bash -c "for f in '$ROOT'/bin/justsay '$ROOT'/bin/justsay-shortcuts '$ROOT'/bin/omarchy-* '$ROOT'/install.sh '$ROOT'/tests/*.sh; do bash -n \"\$f\" || exit 1; done"
-check "python sources parse" python3 -I -B -c "import ast,sys; [ast.parse(open(p,encoding='utf-8').read(), p) for p in sys.argv[1:]]" "$ROOT/bin/justsay-codex-bridge" "$ROOT/bin/justsay-edit" "$ROOT/bin/justsay-postprocess"
+check "python sources parse" python3 -I -B -c "import ast,sys; [ast.parse(open(p,encoding='utf-8').read(), p) for p in sys.argv[1:]]" "$ROOT/bin/justsay-codex-bridge" "$ROOT/bin/justsay-edit" "$ROOT/bin/justsay-postprocess" "$ROOT/tests/bridge-test.py"
 
 echo; echo "$pass passed, $fail failed"
 (( fail == 0 ))

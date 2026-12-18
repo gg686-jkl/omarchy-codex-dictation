@@ -8,7 +8,7 @@
 | `justsay`（`codex-dictation` 别名） | `~/.local/bin`（符号链接） | 命令行入口：install、activate、deactivate、health、preflight、shortcuts、cancel、doctor、watch、cleanup、rollback、uninstall。 |
 | `justsay-shortcuts` | `~/.local/share/justsay/bin` | 校验并管理 `~/.config/justsay/shortcuts.json`，生成 `~/.config/justsay/shortcuts.lua`（Omarchy 听写后端钩子）。 |
 | `shortcuts.json` / `shortcuts.lua` | `~/.config/justsay` | 用户快捷键配置与生成的 Lua 钩子。选择 `justsay` 后端时，钩子替代 Omarchy 默认听写键；仅在选中 Caps Lock 时禁用其锁定/Compose 行为；从不修改 `~/.config/hypr`。 |
-| `justsay-asr.service` | `~/.config/systemd/user` | 仅在 127.0.0.1 运行 `justsay-codex-bridge`，使用从环境文件读取的本地 Bearer 密钥（绝不出现在命令行）并启用 systemd 加固。桥接读取 `~/.codex/auth.json`，转码为 48 kHz WebM/Opus，调用 Codex Desktop 转写接口。 |
+| `justsay-asr.service` | `~/.config/systemd/user` | 仅在 127.0.0.1 运行 `justsay-codex-bridge`，使用从环境文件读取的本地 Bearer 密钥（绝不出现在命令行）并启用 systemd 加固。桥接读取 `~/.codex/auth.json`，在内存中把 48 kHz PCM 采集封装为 WAV，并通过 `/healthz` 在用户说话期间预热的 keep-alive TLS 连接调用 Codex Desktop 转写接口。 |
 | `justsay-watch.service` | `~/.config/systemd/user` | 跟踪 Voxtype 日志中的 `Transcription failed` 并映射为通知；错误只保存在 `$XDG_RUNTIME_DIR`，不持久化。 |
 | `voxtype.service.d/justsay.conf` | drop-in | 加载 `~/.config/justsay/server.env`（向 Voxtype 提供 `VOXTYPE_WHISPER_API_KEY` 及可选的 `PIPEWIRE_NODE` 等覆盖项），设置 `RUST_LOG=warn` 防止转写文本进入日志，并拉起上述两个服务。 |
 | `justsay-postprocess` | Voxtype `[output.post_process]` | 从 stdin 读取转写文本，应用可选 `~/.config/justsay/dictionary.json` 替换，重新清洗为单行后写到 stdout。无聚焦窗口时写入剪贴板、不输出文本并发送通知。 |

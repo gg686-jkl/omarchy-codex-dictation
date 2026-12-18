@@ -9,7 +9,7 @@ Codex Dictation is a cloud dictation backend for [Omarchy](https://omarchy.org).
 - Omarchy 4.x with **Voxtype** installed (*Install › AI › Dictation › Voxtype*)
 - The **Codex CLI** logged in to ChatGPT (`codex login`; `~/.codex/auth.json` must exist). This uses your ChatGPT subscription, not an OpenAI API key.
 - Network access to ChatGPT.
-- x86_64 or aarch64 Linux with `jq`, `curl`, `python3` and `ffmpeg` (already shipped by Omarchy)
+- x86_64 or aarch64 Linux with `jq`, `curl` and `python3` (already shipped by Omarchy; no `ffmpeg` needed)
 - Optional: `parec` (PipeWire/PulseAudio) for the 48 kHz parallel microphone capture; without it Codex Dictation falls back to Voxtype's 16 kHz WAV
 
 ## Install
@@ -71,7 +71,7 @@ Do not use sudo, do not edit shortcut or input settings in ~/.config/hypr (manag
 
 1. Backs up `~/.config/voxtype/config.toml`, the Omarchy menu extension and the default dictation backend to `~/.local/state/justsay/backups/`.
 2. Installs the built-in Python bridge (`justsay-codex-bridge`) and shortcut manager (`justsay-shortcuts`) under `~/.local/share/justsay/bin/`. No third-party ASR binary is downloaded.
-3. Creates `justsay-asr.service` (loopback only, local key in `~/.config/justsay/server.env` mode 0600) and `justsay-watch.service` (turns transcription errors into notifications). The bridge reads `~/.codex/auth.json`, encodes 48 kHz mono Opus in WebM and calls the transcribe endpoint using Codex Desktop's request protocol.
+3. Creates `justsay-asr.service` (loopback only, local key in `~/.config/justsay/server.env` mode 0600) and `justsay-watch.service` (turns transcription errors into notifications). The bridge reads `~/.codex/auth.json`, wraps the 48 kHz mono PCM capture in WAV in memory and calls the transcribe endpoint using Codex Desktop's request protocol over a prewarmed keep-alive TLS connection.
 4. Changes only these Voxtype keys: `whisper.mode = "remote"`, `remote_endpoint`, `language = "auto"`, `remote_send_auto_language = false`, `remote_timeout_secs = 60`, `audio.sample_rate = 48000`, `output.fallback_to_clipboard = true`, `output.auto_submit = false`, `text.smart_auto_submit = false`, plus `[output.post_process]`. While recording, the adapter captures the clean microphone at 48 kHz in parallel; the bridge consumes that capture once. A drop-in supplies the local key and sets `RUST_LOG=warn` so transcripts stay out of the journal.
 5. Registers the Omarchy menu rows and selects `justsay` as Omarchy's dictation backend.
 6. Creates `~/.config/justsay/shortcuts.json` if absent and generates `~/.config/justsay/shortcuts.lua`, Omarchy's dictation-backend hook. It does **not** edit files under `~/.config/hypr/`.

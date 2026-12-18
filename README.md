@@ -8,7 +8,7 @@
 |---|---|
 | **Where it works** | Any app on Omarchy, typing at the focused cursor |
 | **How it transcribes** | ChatGPT/Codex cloud via the Codex Desktop protocol |
-| **What you need** | Omarchy 4.x, Voxtype, a logged-in Codex CLI, `ffmpeg` |
+| **What you need** | Omarchy 4.x, Voxtype, a logged-in Codex CLI |
 | **What you don't need** | Local Whisper/ASR, a GPU, or a paid API key |
 
 ## Requirements
@@ -16,7 +16,7 @@
 - **Omarchy 4.x** (Arch Linux, Hyprland/Wayland)
 - **Voxtype** installed and running: *Install › AI › Dictation › Voxtype*; verify with `systemctl --user is-active voxtype`
 - **Codex CLI logged in to ChatGPT**: run `codex login` once. It uses your existing ChatGPT subscription (`~/.codex/auth.json`), not an OpenAI API key.
-- **`ffmpeg`, `jq`, `curl`, `python3`**: already included with Omarchy
+- **`jq`, `curl`, `python3`**: already included with Omarchy (no `ffmpeg` required)
 - **`parec`** (PipeWire/PulseAudio): optional; enables 48 kHz full-band capture. Without it Codex Dictation falls back to Voxtype's 16 kHz WAV.
 - **Network access to ChatGPT**; no local ASR model or GPU is installed or started
 

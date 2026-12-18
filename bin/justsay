@@ -289,7 +289,7 @@ register_omarchy() {
 
 cmd_install() {
   have voxtype || die "Voxtype is not installed. Install it first: Omarchy menu › Install › AI › Dictation › Voxtype"
-  for t in jq curl python3 ffmpeg; do have $t || die "missing dependency: $t"; done
+  for t in jq curl python3; do have $t || die "missing dependency: $t"; done
   have parec || warn "parec not found: 48 kHz parallel capture is unavailable (falls back to Voxtype's 16 kHz WAV)"
   mkdir -p "$STATE_DIR"
   install_files
@@ -408,7 +408,7 @@ cmd_doctor() {
     ok "clean mic: default source (48 kHz parallel capture)"
   fi
   local health; health=$(curl -fsS -m 2 "http://127.0.0.1:$(port)/healthz" 2>/dev/null || true)
-  [[ $health == *justsay-codex-bridge* ]] && ok "bridge: Codex Desktop protocol (48 kHz WebM/Opus)" || warn "bridge is not the Codex Dictation Codex Desktop bridge"
+  [[ $health == *justsay-codex-bridge* ]] && ok "bridge: Codex Desktop protocol (48 kHz WAV, keep-alive)" || warn "bridge is not the Codex Dictation Codex Desktop bridge"
   [[ $("$EDIT" toml-get "$VOX_CONFIG" output auto_submit 2>/dev/null) == false ]] && ok "auto_submit disabled" || warn "auto_submit not disabled"
   [[ $(stat -c %a "$ENV_FILE" 2>/dev/null) == 600 ]] && ok "key file is 0600" || warn "key file missing or not 0600"
   ss -Hltn 2>/dev/null | awk '{print $4}' | grep -E ":$(port)\$" | grep -qv '^127\.0\.0\.1:' && warn "port $(port) is bound beyond loopback!" || ok "bridge bound to loopback only"

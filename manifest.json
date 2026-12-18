@@ -5,7 +5,7 @@
   "version": "0.3.0",
   "author": "Codex Dictation contributors",
   "license": "MIT",
-  "description": "Cloud dictation for Omarchy: Voxtype + your ChatGPT/Codex login via a local Codex Desktop-protocol bridge (48 kHz WebM/Opus), with configurable push-to-talk and toggle shortcuts. Chinese, English and mixed speech, inserted once at the cursor.",
+  "description": "Cloud dictation for Omarchy: Voxtype + your ChatGPT/Codex login via a local Codex Desktop-protocol bridge (48 kHz WAV, keep-alive TLS), with configurable push-to-talk and toggle shortcuts. Chinese, English and mixed speech, inserted once at the cursor.",
   "kinds": ["bar-widget"],
   "activation": "on-demand",
   "entryPoints": {

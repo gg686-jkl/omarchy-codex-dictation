@@ -5,7 +5,7 @@ Codex Dictation 不使用本地 ASR，也不需要 GPU。Voxtype 负责录音状
 ## 音频如何进入云端
 
 - Voxtype 的 remote-WAV 路径固定输出 16 kHz WAV。为了对齐 Codex Desktop，Codex Dictation 适配器在 Voxtype 录音期间还会以 **48 kHz 单声道** 并行采集干净麦克风（`parec`，写入 `$XDG_RUNTIME_DIR/justsay/` 下的内存临时文件）。
-- 桥接只消费一次该临时文件，用 `ffmpeg` 转码为 **48 kHz 单声道 WebM/Opus**（`libopus`，64 kbit/s），再携带 Codex Desktop 请求头和你的 Codex 登录上传到 `chatgpt.com/backend-api/transcribe`。
+- 桥接只消费一次该临时文件，在内存中封装为 **48 kHz 单声道 WAV**（不再启动 `ffmpeg`），再携带 Codex Desktop 请求头和你的 Codex 登录上传到 `chatgpt.com/backend-api/transcribe`。
 - 如果并行采集不可用（缺少 `parec`、`PIPEWIRE_NODE` 无效或采集为空），桥接会回退到 Voxtype 的 16 kHz WAV，确保听写仍可用。桥接日志只记录格式、时长、字节数等元数据，从不记录音频或转写文本。
 - 音频只在内存和短生命周期的内存临时文件中处理；Codex Dictation 和桥接都不会在持久磁盘上保存录音或转写记录。
 

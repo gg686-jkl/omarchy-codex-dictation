@@ -5,7 +5,7 @@ Codex Dictation never runs local ASR and never needs a GPU. Voxtype handles reco
 ## How audio gets to the cloud
 
 - Voxtype's remote-WAV path hardcodes 16 kHz WAV. To match Codex Desktop, the Codex Dictation adapter also records the clean microphone at **48 kHz mono** while Voxtype records (`parec`, memory-backed file in `$XDG_RUNTIME_DIR/justsay/`).
-- The bridge consumes that temporary capture once, transcodes it with `ffmpeg` to **48 kHz mono Opus in WebM** (`libopus`, 64 kbit/s), then uploads it to `chatgpt.com/backend-api/transcribe` with Codex Desktop's request headers and your Codex login.
+- The bridge consumes that temporary capture once, wraps it in a **48 kHz mono WAV** container in memory (no `ffmpeg` process), then uploads it to `chatgpt.com/backend-api/transcribe` with Codex Desktop's request headers and your Codex login.
 - If the parallel capture is unavailable (no `parec`, invalid `PIPEWIRE_NODE` or an empty recording), the bridge falls back to Voxtype's 16 kHz WAV so dictation still works. The bridge logs only format/duration/byte metadata, never audio or transcript text.
 - Audio is handled in memory and a short-lived memory-backed runtime file; neither Codex Dictation nor the bridge stores recordings or transcripts on persistent disk.
 

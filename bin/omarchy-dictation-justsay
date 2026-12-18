@@ -10,7 +10,8 @@
 # Voxtype handles recording state, OSD and text insertion, but its remote-WAV
 # path hardcodes 16 kHz.  While Voxtype records, this adapter also captures
 # the clean PipeWire microphone at 48 kHz into a temporary memory-backed raw
-# file; the bridge consumes it once and uploads WebM/Opus matching Codex Desktop.
+# file; the bridge consumes it once and uploads WAV matching Codex Desktop.
+# Health checks prewarm the bridge's upstream TLS connection while you speak.
 set -uo pipefail
 
 action=${1:-}
