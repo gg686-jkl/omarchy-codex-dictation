@@ -4,32 +4,34 @@
 
 | Piece | Where it lives once installed | Role |
 |---|---|---|
-| `omarchy-dictation-justsay` | `~/.local/bin` (symlink) | Omarchy dictation-backend adapter. `omarchy-dictation` calls it from Alt+Space and Right Alt. It serializes presses with a flock, refuses to start when preflight fails, and ignores presses while Voxtype is `recording` or `transcribing`. |
-| `justsay` | `~/.local/bin` (symlink) | CLI: install, activate, deactivate, health, preflight, doctor, watch, cleanup, rollback, uninstall. |
-| `justsay-asr.service` | `~/.config/systemd/user` | Runs `codex-asr serve` on 127.0.0.1 only, with a local bearer key read from an env file (never on the command line) and systemd hardening. |
+| `omarchy-dictation-justsay` | `~/.local/bin` (symlink) | Omarchy dictation-backend adapter. `omarchy-dictation` calls it from the configured push-to-talk/toggle keys. It serializes presses with a flock, refuses to start when preflight fails, ignores presses while Voxtype is `recording` or `transcribing`, and runs the parallel 48 kHz clean-mic capture. |
+| `justsay` (`codex-dictation` alias) | `~/.local/bin` (symlink) | CLI: install, activate, deactivate, health, preflight, shortcuts, cancel, doctor, watch, cleanup, rollback, uninstall. |
+| `justsay-shortcuts` | `~/.local/share/justsay/bin` | Validates and manages `~/.config/justsay/shortcuts.json` and generates `~/.config/justsay/shortcuts.lua`, Omarchy's dictation-backend hook. |
+| `shortcuts.json` / `shortcuts.lua` | `~/.config/justsay` | User shortcut configuration and the generated Lua hook. The hook replaces Omarchy's dictation keys while `justsay` is selected, disables Caps Lock lock/Compose only when Caps Lock is chosen, and never edits `~/.config/hypr`. |
+| `justsay-asr.service` | `~/.config/systemd/user` | Runs `justsay-codex-bridge` on 127.0.0.1 only, with a local bearer key read from an env file (never on the command line) and systemd hardening. The bridge reads `~/.codex/auth.json`, transcodes to 48 kHz WebM/Opus, and calls the Codex Desktop transcribe endpoint. |
 | `justsay-watch.service` | `~/.config/systemd/user` | Follows Voxtype's journal for `Transcription failed` and maps each one to a notification. It keeps the last error in `$XDG_RUNTIME_DIR`, which is never persisted. |
 | `voxtype.service.d/justsay.conf` | drop-in | Loads `~/.config/justsay/server.env` (handing Voxtype `VOXTYPE_WHISPER_API_KEY` and any optional overrides such as `PIPEWIRE_NODE`), sets `RUST_LOG=warn` so transcripts never reach the journal, and pulls in the two services above. |
 | `justsay-postprocess` | Voxtype `[output.post_process]` | Reads the transcript on stdin, applies optional `~/.config/justsay/dictionary.json` replacements, re-sanitizes to a single line, and writes to stdout. With no focused window it uses the clipboard, prints nothing and sends a notification. |
-| `Widget.qml` + `manifest.json` | Omarchy shell plugin `justsay` | Bar icon. It watches Voxtype's state file (inotify) and polls `justsay health --json`. |
-| menu rows | `~/.config/omarchy/extensions/omarchy-menu.jsonc`, between markers | *Setup › Defaults › Dictation › Just Say (cloud)*, *Remove › Dictation › Just Say*. They also override the Voxtype row so that picking Voxtype restores local settings first. |
+| `Widget.qml` + `manifest.json` | Omarchy shell plugin `justsay` | Bar icon. It watches Voxtype's state file (inotify) and polls `codex-dictation health --json`. |
+| menu rows | `~/.config/omarchy/extensions/omarchy-menu.jsonc`, between markers | *Setup › Defaults › Dictation › Codex Dictation (cloud)*, *Remove › Dictation › Codex Dictation*. They also override the Voxtype row so that picking Voxtype restores local settings first. |
 
 ## Why these choices
 
-- **Reuse Voxtype instead of replacing it.** Voxtype already handles recording, the OSD, `wtype` injection with clipboard fallback, modifier-release waiting and cancellation. Its remote Whisper mode speaks the OpenAI `/v1/audio/transcriptions` shape, which codex-asr serves.
-- **Use the backend interface instead of new keybindings.** Omarchy binds Alt+Space and Right Alt to `omarchy-dictation`, which dispatches to `omarchy-dictation-<backend>`. Selecting the `justsay` backend reuses those bindings, so no Hyprland config changes.
-- **Edit keys instead of replacing the config.** `justsay-edit` changes individual `key = value` lines in exact TOML sections and records each original value, so deactivating restores only what Just Say changed, even after you've edited other settings.
+- **Reuse Voxtype instead of replacing it.** Voxtype already handles recording, the OSD, `wtype` injection with clipboard fallback, modifier-release waiting and cancellation. Its remote Whisper mode speaks the OpenAI `/v1/audio/transcriptions` shape, which the local bridge serves.
+- **Customize shortcuts through Omarchy's backend hook.** Omarchy loads `~/.config/<backend>/shortcuts.lua` when a dictation backend is selected. Codex Dictation generates that file from `shortcuts.json`: it unbinds Omarchy's default dictation keys and binds the configured keys, so users can choose Caps Lock, a mouse side button, F9, a chord or nothing without editing `~/.config/hypr`. Switching to another backend/removing Codex Dictation restores Omarchy's defaults.
+- **Edit keys instead of replacing the config.** `justsay-edit` changes individual `key = value` lines in exact TOML sections and records each original value, so deactivating restores only what Codex Dictation changed, even after you've edited other settings.
 - **Language `auto`.** Voxtype's remote mode ignores language arrays and uses only the first entry. Leaving the language out lets the upstream detect zh, en and code-switched speech.
-- **No silent fallback.** If the bridge or upstream fails, Voxtype reports an error and inserts nothing. Just Say never switches to a local model or a paid API.
+- **No silent fallback.** If the bridge or upstream fails, Voxtype reports an error and inserts nothing. Codex Dictation never switches to a local model or a paid API.
 
-## Failure matrix (verified on Omarchy 4.5 / Voxtype 1.1.1 / codex-asr 0.1.2)
+## Failure matrix (verified on Omarchy 4.5 / Voxtype 1.3.2 / justsay-codex-bridge 0.3.0)
 
 | Condition | What happens |
 |---|---|
 | Bridge stopped before recording | Preflight refuses to record and you get a notification. |
 | Bridge killed mid-recording | Voxtype logs `Connection refused`, nothing is inserted, and the watcher sends a notification. systemd restarts the bridge. |
 | Codex token expired or missing | Preflight refuses and asks you to run `codex login`. An upstream 401 turns into a notification. |
-| Upstream unreachable or offline | codex-asr returns 502, nothing is inserted, and you get a notification. Preflight also checks for a default route. |
-| Wrong or missing local key | 401 from the bridge, and `justsay doctor` flags it. |
+| Upstream unreachable or offline | The bridge returns 502, nothing is inserted, and you get a notification. Preflight also checks for a default route. |
+| Wrong or missing local key | 401 from the bridge, and `codex-dictation doctor` flags it. |
 | No speech or empty result | Nothing is typed. |
 | No focused window | Text goes to the clipboard and you get a notification. |
 | Key pressed during transcription | Ignored, with a notification. |

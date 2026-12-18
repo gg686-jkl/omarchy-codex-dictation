@@ -4,8 +4,8 @@ import Quickshell.Io
 import qs.Ui
 import qs.Commons
 
-// Just Say bar widget: shows Voxtype's live state (from its state file) and
-// the health of the local codex-asr bridge. Left click toggles dictation,
+// Codex Dictation bar widget: shows Voxtype's live state (from its state file) and
+// the health of the local Codex Desktop bridge. Left click toggles dictation,
 // middle click cancels, right click runs `justsay doctor` in a terminal.
 BarWidget {
   id: root
@@ -28,10 +28,10 @@ BarWidget {
   }
 
   readonly property string tip: {
-    if (voxState === "recording" || voxState === "streaming") return "Just Say: listening… (Alt+Space to finish)"
-    if (voxState === "transcribing") return "Just Say: transcribing in the cloud…"
-    if (health === "ok") return "Just Say: ready (cloud)" + (lastError ? "\nLast error: " + lastError : "")
-    return "Just Say: " + (healthDetail || "not ready")
+    if (voxState === "recording" || voxState === "streaming") return "Codex Dictation: listening… (release or toggle to finish)"
+    if (voxState === "transcribing") return "Codex Dictation: transcribing in the cloud…"
+    if (health === "ok") return "Codex Dictation: ready (cloud)" + (lastError ? "\nLast error: " + lastError : "")
+    return "Codex Dictation: " + (healthDetail || "not ready")
   }
 
   visible: true
@@ -84,7 +84,7 @@ BarWidget {
     tooltipText: root.tip
     onPressed: function(b) {
       if (!root.bar) return
-      if (b === Qt.MiddleButton) root.bar.run("voxtype record cancel")
+      if (b === Qt.MiddleButton) root.bar.run("justsay cancel")
       else if (b === Qt.RightButton) root.bar.run("omarchy-launch-floating-terminal-with-presentation justsay doctor")
       else root.bar.run("omarchy-dictation toggle")
     }

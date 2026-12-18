@@ -1,10 +1,16 @@
 #!/bin/bash
-# omarchy:summary=Record dictation using Just Say (Voxtype + cloud ASR)
+# omarchy:summary=Record dictation using Codex Dictation (Voxtype + Codex Desktop bridge)
 # omarchy:args=<start|stop|toggle|cancel>
 #
-# Called by `omarchy-dictation` (Alt+Space toggle, Right Alt push-to-talk).
+# Called by `omarchy-dictation` using the keys configured in
+# ~/.config/justsay/shortcuts.json (customize with: justsay shortcuts).
 # Refuses to start when the cloud path is not ready, never starts a second
 # session, and never re-triggers while a transcription is in flight.
+#
+# Voxtype handles recording state, OSD and text insertion, but its remote-WAV
+# path hardcodes 16 kHz.  While Voxtype records, this adapter also captures
+# the clean PipeWire microphone at 48 kHz into a temporary memory-backed raw
+# file; the bridge consumes it once and uploads WebM/Opus matching Codex Desktop.
 set -uo pipefail
 
 action=${1:-}
@@ -19,32 +25,90 @@ mkdir -p "$lockdir" && chmod 700 "$lockdir"
 exec 8>"$lockdir/adapter.lock"
 flock -w 2 8 || exit 0   # a press is already being handled
 
-notify() { command -v notify-send >/dev/null && notify-send -a "Just Say" -u "$1" -t 4000 "$2" "${3:-}" >/dev/null 2>&1 || true; }
+notify() { command -v notify-send >/dev/null && notify-send -a "Codex Dictation" -u "$1" -t 4000 "$2" "${3:-}" >/dev/null 2>&1 || true; }
+
+config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+env_file="$config_home/justsay/server.env"
+cap_file="$lockdir/capture.raw"
+cap_pid_file="$lockdir/capture.pid"
+
+stop_capture() {
+  local pid
+  if [[ -f $cap_pid_file ]]; then
+    read -r pid <"$cap_pid_file" 2>/dev/null || pid=""
+    if [[ ${pid:-} =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      kill -INT "$pid" 2>/dev/null || true
+      local _i
+      for _i in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.05; done
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+    rm -f "$cap_pid_file"
+  fi
+}
+
+start_capture() {
+  command -v parec >/dev/null 2>&1 || return 0
+  [[ -n ${JUSTSAY_DISABLE_CAPTURE:-} ]] && return 0
+  [[ -f $env_file ]] || return 0
+  stop_capture
+  rm -f "$cap_file"
+  local node
+  node=$(sed -n 's/^PIPEWIRE_NODE=//p' "$env_file" 2>/dev/null | head -1)
+  [[ -n $node ]] || node="@DEFAULT_SOURCE@"
+  ( umask 077; exec parec --device="$node" --format=s16le --rate=48000 --channels=1 --raw --latency-msec=20 >"$cap_file" 2>/dev/null 8>&- ) &
+  echo $! >"$cap_pid_file"
+  # If Voxtype stops on its own (cancel, max duration), flush and close capture.
+  ( seen=0
+    for _ in $(seq 1 3000); do
+      sleep 0.1
+      pid=$(cat "$cap_pid_file" 2>/dev/null || true)
+      [[ -z $pid ]] && exit 0
+      kill -0 "$pid" 2>/dev/null || exit 0
+      st=$(voxtype status 2>/dev/null || true)
+      if (( seen == 1 )) && [[ $st != recording && $st != streaming ]]; then
+        kill -INT "$pid" 2>/dev/null || true
+        exit 0
+      fi
+      [[ $st == recording || $st == streaming ]] && seen=1
+    done ) 8>&- >/dev/null 2>&1 &
+}
 
 state=$(voxtype status 2>/dev/null || echo stopped)
 
 begin() {
   justsay preflight --notify >/dev/null 2>&1 || exit 1
-  voxtype record start
+  start_capture
+  if ! voxtype record start; then
+    stop_capture
+    rm -f "$cap_file"
+    exit 1
+  fi
 }
 
 case $action in
   start)
     case $state in
       idle) begin ;;
-      transcribing) notify low "Just Say" "Still transcribing the previous recording…" ;;
+      transcribing) notify low "Codex Dictation" "Still transcribing the previous recording…" ;;
       *) : ;;   # already recording: ignore repeated key-down
     esac ;;
   toggle)
     case $state in
       idle) begin ;;
-      recording|streaming) voxtype record stop ;;
-      transcribing) notify low "Just Say" "Still transcribing the previous recording…" ;;
-      *) notify critical "Just Say" "Voxtype daemon is not running (systemctl --user start voxtype)"; exit 1 ;;
+      recording|streaming) stop_capture; voxtype record stop ;;
+      transcribing) notify low "Codex Dictation" "Still transcribing the previous recording…" ;;
+      *) notify critical "Codex Dictation" "Voxtype daemon is not running (systemctl --user start voxtype)"; exit 1 ;;
     esac ;;
   stop)
-    [[ $state == recording || $state == streaming ]] && voxtype record stop
+    if [[ $state == recording || $state == streaming ]]; then
+      stop_capture
+      voxtype record stop
+    fi
     exit 0 ;;
   cancel)
-    [[ $state == idle || $state == stopped ]] || voxtype record cancel ;;
+    if [[ $state != idle && $state != stopped ]]; then
+      stop_capture
+      rm -f "$cap_file"
+      voxtype record cancel
+    fi ;;
 esac

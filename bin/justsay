@@ -1,14 +1,9 @@
 #!/bin/bash
-# Just Say — cloud dictation for Omarchy (Voxtype + codex-asr).
+# Codex Dictation — cloud dictation for Omarchy (Voxtype + Codex Desktop bridge).
 # User-level only: never needs root, never touches ~/.codex/.
 set -euo pipefail
 
-JUSTSAY_VERSION="0.1.0"
-CODEX_ASR_VERSION="0.1.2"
-declare -A CODEX_ASR_SHA256=(
-  [x86_64]="16a27b87d45f91caaf9f0803cc4674a05f1f2bb5251b129426e7e502eba24f33"
-  [aarch64]="58eb101d29454924b4e395a49d7d040bd95b9ae2d37ea8a75d8890aea1d70b13"
-)
+JUSTSAY_VERSION="0.3.0"
 
 # --- paths (all overridable for tests) ---------------------------------------
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -22,6 +17,9 @@ STATE_DIR="$STATE_HOME/justsay"
 STATE_FILE="$STATE_DIR/state.json"
 ENV_DIR="$CONFIG_HOME/justsay"
 ENV_FILE="$ENV_DIR/server.env"
+SHORTCUTS_CONFIG="$ENV_DIR/shortcuts.json"
+SHORTCUTS_LUA="$ENV_DIR/shortcuts.lua"
+SHORTCUTS_HELPER=""
 UNIT_DIR="$CONFIG_HOME/systemd/user"
 UNIT="justsay-asr.service"
 WATCH_UNIT="justsay-watch.service"
@@ -35,11 +33,13 @@ SYSTEMCTL="${JUSTSAY_SYSTEMCTL:-systemctl --user}"
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 SRC_DIR="$(cd "$(dirname "$SELF")/.." && pwd)"
 EDIT="$SRC_DIR/bin/justsay-edit"
+SHORTCUTS_HELPER="$SRC_DIR/bin/justsay-shortcuts"
 
-# Keys Just Say sets in Voxtype's config.toml: "section|key|value".
+# Keys Codex Dictation sets in Voxtype's config.toml: "section|key|value".
 vox_settings() {
   local port=$1
   cat <<EOF
+audio|sample_rate|48000
 whisper|mode|"remote"
 whisper|remote_endpoint|"http://127.0.0.1:$port"
 whisper|remote_timeout_secs|60
@@ -63,7 +63,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 sysd() { $SYSTEMCTL "$@"; }
 
 notify() { # urgency summary body
-  if have notify-send; then notify-send -a "Just Say" -u "$1" -t 6000 "$2" "${3:-}" >/dev/null 2>&1 || true; fi
+  if have notify-send; then notify-send -a "Codex Dictation" -u "$1" -t 6000 "$2" "${3:-}" >/dev/null 2>&1 || true; fi
 }
 
 env_get() { [[ -r $ENV_FILE ]] && sed -n "s/^$1=//p" "$ENV_FILE" | head -1; }
@@ -135,16 +135,17 @@ cmd_preflight() {
   local line status detail
   line=$(health_line); status=${line%%$'\t'*}; detail=${line#*$'\t'}
   [[ $status == ok ]] && return 0
-  [[ ${1:-} == --notify ]] && notify critical "Just Say: not recording" "$detail"
+  [[ ${1:-} == --notify ]] && notify critical "Codex Dictation: not recording" "$detail"
   echo "$detail" >&2
   return 1
 }
 
 install_files() {
-  say "Installing Just Say $JUSTSAY_VERSION files"
+  say "Installing Codex Dictation $JUSTSAY_VERSION files"
   mkdir -p "$APP_DIR/bin" "$APP_DIR/systemd" "$APP_DIR/menu" "$BIN_HOME"
   if [[ $SRC_DIR != "$APP_DIR" ]]; then
     install -m 755 "$SRC_DIR"/bin/justsay "$SRC_DIR"/bin/justsay-edit "$SRC_DIR"/bin/justsay-postprocess \
+      "$SRC_DIR"/bin/justsay-codex-bridge "$SRC_DIR"/bin/justsay-shortcuts \
       "$SRC_DIR"/bin/omarchy-dictation-justsay "$SRC_DIR"/bin/omarchy-install-dictation-justsay \
       "$SRC_DIR"/bin/omarchy-remove-dictation-justsay "$APP_DIR/bin/"
     install -m 644 "$SRC_DIR"/systemd/* "$APP_DIR/systemd/"
@@ -157,6 +158,10 @@ install_files() {
     fi
     ln -sfn "$APP_DIR/bin/$f" "$BIN_HOME/$f"
   done
+  if [[ -e $BIN_HOME/codex-dictation && ! -L $BIN_HOME/codex-dictation ]]; then
+    die "$BIN_HOME/codex-dictation exists and is not ours; refusing to overwrite"
+  fi
+  ln -sfn "$APP_DIR/bin/justsay" "$BIN_HOME/codex-dictation"
   ok "commands linked into $BIN_HOME"
 
   # Bar widget: when installed from a plain clone, give Omarchy a plugin copy.
@@ -168,36 +173,6 @@ install_files() {
     state_put '.plugin_copied=true'
     ok "bar widget copied to $PLUGIN_DIR"
   fi
-}
-
-find_codex_asr() {
-  local c
-  for c in "$APP_DIR/bin/codex-asr" "$(command -v codex-asr 2>/dev/null || true)"; do
-    [[ -n $c && -x $c ]] || continue
-    if "$c" --version 2>/dev/null | grep -q "codex-asr $CODEX_ASR_VERSION"; then echo "$c"; return 0; fi
-  done
-  return 1
-}
-
-install_codex_asr() {
-  say "codex-asr $CODEX_ASR_VERSION"
-  local bin
-  if bin=$(find_codex_asr); then ok "already installed: $bin"; ASR_BIN=$bin; return; fi
-  local arch; arch=$(uname -m)
-  [[ -n ${CODEX_ASR_SHA256[$arch]:-} ]] || die "no pinned codex-asr build for $arch; install codex-asr $CODEX_ASR_VERSION yourself and rerun"
-  local name="codex-asr-$arch-unknown-linux-gnu"
-  local url="https://github.com/Wangnov/codex-asr/releases/download/v$CODEX_ASR_VERSION/$name.tar.xz"
-  local tmp; tmp=$(mktemp -d)
-  if ! curl -fsSL --proto '=https' -o "$tmp/a.tar.xz" "$url"; then rm -rf "$tmp"; die "download failed: $url"; fi
-  if ! echo "${CODEX_ASR_SHA256[$arch]}  $tmp/a.tar.xz" | sha256sum -c --quiet -; then
-    rm -rf "$tmp"; die "checksum mismatch for codex-asr; not installing"
-  fi
-  tar -xJf "$tmp/a.tar.xz" -C "$tmp"
-  install -m 755 "$tmp/$name/codex-asr" "$APP_DIR/bin/codex-asr"
-  install -m 644 "$tmp/$name/LICENSE-MIT" "$APP_DIR/codex-asr.LICENSE"
-  rm -rf "$tmp"
-  ok "installed $APP_DIR/bin/codex-asr (sha256 verified)"
-  ASR_BIN="$APP_DIR/bin/codex-asr"
 }
 
 pick_port() {
@@ -221,8 +196,9 @@ install_service() {
   else
     chmod 600 "$ENV_FILE"; ok "reusing $ENV_FILE"
   fi
-  [[ -n ${ASR_BIN:-} ]] || ASR_BIN=$(find_codex_asr) || die "codex-asr not found"
-  sed "s#@CODEX_ASR@#$ASR_BIN#" "$APP_DIR/systemd/justsay-asr.service.in" >"$UNIT_DIR/$UNIT.tmp"
+  local bridge="$APP_DIR/bin/justsay-codex-bridge"
+  [[ -x $bridge ]] || die "Codex Dictation bridge not found at $bridge"
+  sed "s#@BRIDGE@#$bridge#" "$APP_DIR/systemd/justsay-asr.service.in" >"$UNIT_DIR/$UNIT.tmp"
   mv -f "$UNIT_DIR/$UNIT.tmp" "$UNIT_DIR/$UNIT"
   sed "s#@BIN_HOME@#$BIN_HOME#" "$APP_DIR/systemd/justsay-watch.service.in" >"$UNIT_DIR/$WATCH_UNIT"
   sysd daemon-reload
@@ -248,18 +224,22 @@ cmd_activate() {
   if [[ $(state_get '.active') != true ]]; then
     local dir; dir=$(backup)
     state_put '.backup=$b' --arg b "$dir"
-    # Remember each original value so deactivate restores only what we changed.
-    local orig='{}' sec key val cur
-    while IFS='|' read -r sec key val; do
-      if cur=$("$EDIT" toml-get "$VOX_CONFIG" "$sec" "$key"); then
-        orig=$(jq --arg k "$sec|$key" --arg v "$cur" '.[$k]=$v' <<<"$orig")
-      else
-        orig=$(jq --arg k "$sec|$key" '.[$k]=null' <<<"$orig")
-      fi
-    done < <(vox_settings "$(port)")
-    state_put '.original=$o' --argjson o "$orig"
+    state_put '.original={}'
     ok "backup: $dir"
   fi
+  # Remember each original value (including keys added by upgrades) so
+  # deactivate restores only what Codex Dictation changed.
+  local sec key val cur k
+  while IFS='|' read -r sec key val; do
+    k="$sec|$key"
+    if ! jq -e --arg k "$k" '.original | has($k)' "$STATE_FILE" >/dev/null 2>&1; then
+      if cur=$("$EDIT" toml-get "$VOX_CONFIG" "$sec" "$key"); then
+        state_put '.original[$k]=$v' --arg k "$k" --arg v "$cur"
+      else
+        state_put '.original[$k]=null' --arg k "$k"
+      fi
+    fi
+  done < <(vox_settings "$(port)")
   while IFS='|' read -r sec key val; do
     "$EDIT" toml-set "$VOX_CONFIG" "$sec" "$key" "$val"
   done < <(vox_settings "$(port)")
@@ -273,7 +253,7 @@ cmd_activate() {
 }
 
 cmd_deactivate() {
-  [[ $(state_get '.active') == true ]] || { ok "Voxtype is not in Just Say mode"; return 0; }
+  [[ $(state_get '.active') == true ]] || { ok "Voxtype is not in Codex Dictation mode"; return 0; }
   say "Restoring Voxtype's previous (local) settings"
   local k sec key v
   while IFS=$'\t' read -r k v; do
@@ -284,7 +264,7 @@ cmd_deactivate() {
   rm -f "$VOX_DROPIN"; rmdir "$(dirname "$VOX_DROPIN")" 2>/dev/null || true
   sysd daemon-reload || true
   state_put '.active=false'
-  ok "restored the keys Just Say had changed in $VOX_CONFIG"
+  ok "restored the keys Codex Dictation had changed in $VOX_CONFIG"
   sysd restart voxtype.service >/dev/null 2>&1 || true
   local model; model=$("$EDIT" toml-get "$VOX_CONFIG" whisper model 2>/dev/null | tr -d '"' || true)
   if [[ -n $model && ! -e $DATA_HOME/voxtype/models/ggml-$model.bin ]] && ! sysd is-active --quiet "$UNIT"; then
@@ -296,7 +276,7 @@ register_omarchy() {
   say "Registering with Omarchy"
   mkdir -p "$(dirname "$MENU_FILE")"
   "$EDIT" jsonc-add "$MENU_FILE" "$APP_DIR/menu/justsay.jsonc"
-  ok "menu: Setup › Defaults › Dictation › Just Say (cloud)"
+  ok "menu: Setup › Defaults › Dictation › Codex Dictation (cloud)"
   if have omarchy-dictation-use; then
     omarchy-dictation-use justsay && ok "default dictation backend: justsay"
   fi
@@ -306,19 +286,22 @@ register_omarchy() {
 
 cmd_install() {
   have voxtype || die "Voxtype is not installed. Install it first: Omarchy menu › Install › AI › Dictation › Voxtype"
-  for t in jq curl python3 sha256sum; do have $t || die "missing dependency: $t"; done
+  for t in jq curl python3 ffmpeg; do have $t || die "missing dependency: $t"; done
+  have parec || warn "parec not found: 48 kHz parallel capture is unavailable (falls back to Voxtype's 16 kHz WAV)"
   mkdir -p "$STATE_DIR"
   install_files
   EDIT="$APP_DIR/bin/justsay-edit"
-  install_codex_asr
   install_service
   cmd_activate
   register_omarchy
+  [[ -x $SHORTCUTS_HELPER ]] && "$SHORTCUTS_HELPER" ensure
   [[ $(auth_state) == ok ]] || warn "ChatGPT/Codex login missing or expired — run: codex login"
   state_put '.installed=true | .version=$v' --arg v "$JUSTSAY_VERSION"
-  say "Done. Press Alt+Space (toggle) or hold Right Alt (push-to-talk) to dictate."
+  local sc=''
+  [[ -x $SHORTCUTS_HELPER ]] && sc=$("$SHORTCUTS_HELPER" summary 2>/dev/null || true)
+  say "Done. ${sc:-Shortcuts ready}. Change keys anytime: codex-dictation shortcuts"
   echo "    Optional bar widget: omarchy plugin enable justsay"
-  have omarchy-notification-send && omarchy-notification-send -g "Just Say is ready" "Alt+Space to dictate (cloud)" -t 8000 >/dev/null 2>&1 || true
+  have omarchy-notification-send && omarchy-notification-send -g "Codex Dictation is ready" "${sc:-Shortcuts ready}" -t 8000 >/dev/null 2>&1 || true
 }
 
 cmd_switch_to_voxtype() {
@@ -329,14 +312,14 @@ cmd_switch_to_voxtype() {
 }
 
 cmd_uninstall() {
-  say "Uninstalling Just Say"
+  say "Uninstalling Codex Dictation"
   [[ -f $STATE_FILE ]] && cmd_deactivate
   sysd disable --now "$UNIT" "$WATCH_UNIT" >/dev/null 2>&1 || true
   rm -f "$UNIT_DIR/$UNIT" "$UNIT_DIR/$WATCH_UNIT" "$VOX_DROPIN"
   rmdir "$UNIT_DIR/voxtype.service.d" 2>/dev/null || true
   sysd daemon-reload || true
   ok "removed $UNIT, $WATCH_UNIT and the Voxtype drop-in"
-  rm -f "$ENV_FILE"; rmdir "$ENV_DIR" 2>/dev/null || true
+  rm -f "$ENV_FILE" "$SHORTCUTS_LUA"; rmdir "$ENV_DIR" 2>/dev/null || true
   [[ -f $MENU_FILE ]] && "$EDIT" jsonc-del "$MENU_FILE" && ok "menu entries removed"
   local d="$CONFIG_HOME/omarchy/defaults/dictation"
   if [[ -f $d && $(<"$d") == justsay ]]; then
@@ -348,12 +331,12 @@ cmd_uninstall() {
     rm -f "$PLUGIN_DIR/manifest.json" "$PLUGIN_DIR/Widget.qml"; rm -rf "$PLUGIN_DIR/assets"; rmdir "$PLUGIN_DIR" 2>/dev/null || true
   fi
   local f
-  for f in justsay justsay-postprocess omarchy-dictation-justsay omarchy-install-dictation-justsay omarchy-remove-dictation-justsay; do
+  for f in justsay codex-dictation justsay-postprocess omarchy-dictation-justsay omarchy-install-dictation-justsay omarchy-remove-dictation-justsay; do
     [[ -L $BIN_HOME/$f ]] && rm -f "$BIN_HOME/$f"
   done
   [[ -d $APP_DIR && $APP_DIR == */justsay ]] && rm -rf -- "$APP_DIR"
   have omarchy-restart-hyprctl && omarchy-restart-hyprctl >/dev/null 2>&1 || true
-  ok "Just Say removed. Backups and reports kept in $STATE_DIR"
+  ok "Codex Dictation removed. Backups and reports kept in $STATE_DIR"
   echo "    Voxtype is back on local transcription. If its model was cleaned up: voxtype setup --download"
 }
 
@@ -364,19 +347,23 @@ cmd_rollback() {
   [[ -f $dir/voxtype-config.toml ]] && cp -p "$dir/voxtype-config.toml" "$VOX_CONFIG" && ok "$VOX_CONFIG"
   [[ -f $dir/omarchy-menu.jsonc ]] && cp -p "$dir/omarchy-menu.jsonc" "$MENU_FILE" && ok "$MENU_FILE"
   [[ -f $dir/dictation ]] && cp -p "$dir/dictation" "$CONFIG_HOME/omarchy/defaults/dictation" && ok "dictation default"
-  rm -f "$VOX_DROPIN"; rmdir "$(dirname "$VOX_DROPIN")" 2>/dev/null || true
+  rm -f "$VOX_DROPIN" "$SHORTCUTS_LUA"; rmdir "$(dirname "$VOX_DROPIN")" 2>/dev/null || true
   sysd daemon-reload || true
   state_put '.active=false'
   sysd restart voxtype.service >/dev/null 2>&1 || true
-  ok "Voxtype is on its original settings. Re-enable cloud mode with: justsay activate"
+  have omarchy-restart-hyprctl && omarchy-restart-hyprctl >/dev/null 2>&1 || true
+  ok "Voxtype is on its original settings. Re-enable cloud mode with: codex-dictation activate"
 }
 
 cmd_status() {
-  printf 'Just Say %s\n' "$JUSTSAY_VERSION"
+  local sc=''
+  [[ -x $SHORTCUTS_HELPER ]] && sc=$("$SHORTCUTS_HELPER" summary 2>/dev/null || true)
+  printf 'Codex Dictation %s\n' "$JUSTSAY_VERSION"
   printf '  backend:     %s\n' "$(omarchy-default-dictation 2>/dev/null || echo '?')"
   printf '  cloud mode:  %s\n' "$([[ $(state_get '.active') == true ]] && echo on || echo off)"
   printf '  voxtype:     %s (%s)\n' "$(voxtype status 2>/dev/null || echo '?')" "$(sysd is-active voxtype.service 2>/dev/null || true)"
   printf '  bridge:      %s on 127.0.0.1:%s\n' "$(sysd is-active "$UNIT" 2>/dev/null || true)" "$(port)"
+  printf '  shortcuts:   %s\n' "${sc:-?}"
   printf '  login:       %s\n' "$(auth_state)"
   printf '  health:      %s\n' "$(cmd_health || true)"
 }
@@ -387,6 +374,38 @@ cmd_doctor() {
   say "Checks"
   local engine; engine=$("$EDIT" toml-get "$VOX_CONFIG" whisper mode 2>/dev/null || echo '(local default)')
   [[ $engine == '"remote"' ]] && ok "Voxtype whisper mode: remote" || warn "Voxtype whisper mode: $engine"
+  [[ $("$EDIT" toml-get "$VOX_CONFIG" audio sample_rate 2>/dev/null) == 48000 ]] && ok "Voxtype audio.sample_rate = 48000" || warn "Voxtype audio.sample_rate is not 48000 (re-run: codex-dictation install)"
+  if [[ -x $SHORTCUTS_HELPER && -f $SHORTCUTS_CONFIG ]]; then
+    local sc; sc=$("$SHORTCUTS_HELPER" summary 2>/dev/null || true)
+    ok "shortcuts: ${sc:-configured}"
+    [[ -f $SHORTCUTS_LUA ]] && ok "shortcut hook active (shortcuts.lua)" || warn "shortcut hook missing (run: codex-dictation shortcuts apply)"
+    if jq -e '.push_to_talk | index("capslock") != null' "$SHORTCUTS_CONFIG" >/dev/null 2>&1; then
+      local kbopts
+      kbopts=$(hyprctl getoption input:kb_options 2>/dev/null | awk -F': ' '/^str:/{print $2; exit}' || true)
+      if [[ $kbopts == *caps:none* && $kbopts != *omarchy:shift_caps_compose* ]]; then
+        ok "Caps Lock normal lock/compose disabled (caps:none)"
+      else
+        warn "Caps Lock shortcut is configured, but Hyprland kb_options is '${kbopts:-unknown}'. If ~/.config/hypr/input.lua overrides kb_options, add caps:none there; then: hyprctl reload"
+      fi
+    fi
+  else
+    warn "shortcuts not configured yet (run: codex-dictation shortcuts apply)"
+  fi
+  local node
+  node=$(env_get PIPEWIRE_NODE 2>/dev/null || true)
+  if ! have parec; then
+    warn "parec missing: 48 kHz parallel capture disabled (falls back to Voxtype 16 kHz WAV)"
+  elif [[ -n $node ]]; then
+    if have pactl && pactl list short sources 2>/dev/null | awk '{print $2}' | grep -qx "$node"; then
+      ok "clean mic node: $node (48 kHz parallel capture)"
+    else
+      warn "PIPEWIRE_NODE=$node not found; parallel 48 kHz capture falls back to Voxtype 16 kHz WAV"
+    fi
+  else
+    ok "clean mic: default source (48 kHz parallel capture)"
+  fi
+  local health; health=$(curl -fsS -m 2 "http://127.0.0.1:$(port)/healthz" 2>/dev/null || true)
+  [[ $health == *justsay-codex-bridge* ]] && ok "bridge: Codex Desktop protocol (48 kHz WebM/Opus)" || warn "bridge is not the Codex Dictation Codex Desktop bridge"
   [[ $("$EDIT" toml-get "$VOX_CONFIG" output auto_submit 2>/dev/null) == false ]] && ok "auto_submit disabled" || warn "auto_submit not disabled"
   [[ $(stat -c %a "$ENV_FILE" 2>/dev/null) == 600 ]] && ok "key file is 0600" || warn "key file missing or not 0600"
   ss -Hltn 2>/dev/null | awk '{print $4}' | grep -E ":$(port)\$" | grep -qv '^127\.0\.0\.1:' && warn "port $(port) is bound beyond loopback!" || ok "bridge bound to loopback only"
@@ -403,14 +422,26 @@ cmd_doctor() {
 error_message() {
   local l=$1
   case $l in
-    *"Connection refused"*|*"Connect error"*) echo "The local cloud bridge is not reachable. If it crashed it restarts by itself; otherwise run: justsay doctor" ;;
+    *"Connection refused"*|*"Connect error"*) echo "The local cloud bridge is not reachable. If it crashed it restarts by itself; otherwise run: codex-dictation doctor" ;;
     *"authentication token"*|*"sign"*"in again"*|*"HTTP 401"*|*"returned 403"*) echo "ChatGPT/Codex login expired or was rejected. Run: codex login" ;;
-    *"returned 401"*) echo "Voxtype and the bridge disagree on the local key. Run: justsay install" ;;
+    *"returned 401"*) echo "Voxtype and the bridge disagree on the local key. Run: codex-dictation install" ;;
     *"429"*|*"rate"*"limit"*) echo "The cloud service is rate-limiting requests. Wait a bit and try again." ;;
     *"timed out"*|*"Timeout"*|*"timeout"*) echo "Cloud transcription timed out (slow or no network)." ;;
     *"502"*|*"upstream"*|*"dns"*|*"Network"*) echo "Cloud transcription failed: offline, or the unofficial service is unavailable." ;;
-    *) echo "Transcription failed. Run: justsay doctor" ;;
+    *) echo "Transcription failed. Run: codex-dictation doctor" ;;
   esac
+}
+
+cmd_cancel() {
+  local adapter="$BIN_HOME/omarchy-dictation-justsay"
+  [[ -x $adapter ]] || adapter="$APP_DIR/bin/omarchy-dictation-justsay"
+  if [[ -x $adapter ]]; then
+    "$adapter" cancel
+  elif have voxtype; then
+    voxtype record cancel
+  else
+    die "Voxtype is not installed"
+  fi
 }
 
 cmd_watch() {
@@ -419,7 +450,7 @@ cmd_watch() {
     [[ $line == *"Transcription failed"* || $line == *"transcription failed"* ]] || continue
     local msg; msg=$(error_message "$line")
     printf '%s\t%s\n' "$(date +%s)" "$msg" >"$RUNTIME/last-error"
-    notify critical "Just Say: nothing was inserted" "$msg"
+    notify critical "Codex Dictation: nothing was inserted" "$msg"
   done
 }
 
@@ -437,7 +468,7 @@ cmd_cleanup() {
     while IFS= read -r -d '' f; do cand+=("$f"); done < <(find "$dir" -maxdepth 1 -type f -name 'ggml-*.bin' -user "$(id -u)" -print0 | sort -z)
   fi
   {
-    echo "Just Say cleanup report ($mode) — $(date -Is)"
+    echo "Codex Dictation cleanup report ($mode) — $(date -Is)"
     echo "Scope: regular files $dir/ggml-*.bin owned by $(id -un); nothing else is touched."
     echo "Kept: Voxtype config, CACHEDIR.TAG, other engines' models, ~/.codex/, shared caches."
     echo
@@ -466,18 +497,20 @@ cmd_cleanup() {
 
 usage() {
   cat <<EOF
-Just Say $JUSTSAY_VERSION — cloud dictation for Omarchy
+Codex Dictation $JUSTSAY_VERSION — cloud dictation for Omarchy
 
-Usage: justsay <command>
-  install              Install/repair (idempotent): codex-asr bridge, Voxtype cloud mode, Omarchy menu + backend
+Usage: codex-dictation <command>
+  install              Install/repair (idempotent): Codex Desktop bridge, Voxtype cloud mode, Omarchy menu + backend
   status | doctor      Show state / run diagnostics
   health [--json]      One-line readiness check (used by the bar widget)
-  activate|deactivate  Switch Voxtype between cloud (Just Say) and its previous local settings
+  shortcuts [...]      Customize push-to-talk / toggle keys (show, preset, set, add, remove, apply)
+  cancel               Cancel the current recording safely
+  activate|deactivate  Switch Voxtype between cloud (Codex Dictation) and its previous local settings
   switch-to-voxtype    Deactivate and hand back to Omarchy's own Voxtype backend
   cleanup [--dry-run|--apply]
                        Inventory / remove Voxtype's local Whisper model files (dry run by default)
   rollback             Restore the config files exactly as they were before the first install
-  uninstall            Remove everything Just Say added (keeps backups and reports)
+  uninstall            Remove services/menus/hooks (keeps backups, reports, shortcuts.json, dictionary.json)
 EOF
 }
 
@@ -493,8 +526,14 @@ case "${1:-}" in
   health) shift; cmd_health "$@" ;;
   preflight) shift; cmd_preflight "$@" ;;
   cleanup) shift; cmd_cleanup "$@" ;;
+  shortcuts|shortcut)
+    shift
+    [[ -x $SHORTCUTS_HELPER ]] || die "shortcut helper missing; run: codex-dictation install"
+    exec "$SHORTCUTS_HELPER" "$@"
+    ;;
+  cancel) cmd_cancel ;;
   watch) cmd_watch ;;
-  version|--version|-V) echo "justsay $JUSTSAY_VERSION" ;;
+  version|--version|-V) echo "Codex Dictation $JUSTSAY_VERSION" ;;
   ""|-h|--help|help) usage ;;
   *) usage >&2; exit 64 ;;
 esac

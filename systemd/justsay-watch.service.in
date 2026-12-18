@@ -1,5 +1,5 @@
 [Unit]
-Description=Just Say error notifier (turns Voxtype transcription failures into notifications)
+Description=Codex Dictation error notifier (turns Voxtype transcription failures into notifications)
 PartOf=graphical-session.target
 After=graphical-session.target voxtype.service
 

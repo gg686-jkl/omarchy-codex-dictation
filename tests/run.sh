@@ -3,6 +3,7 @@
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export PYTHONDONTWRITEBYTECODE=1
+export JUSTSAY_DISABLE_CAPTURE=1
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
 check() { # name, command...
@@ -127,13 +128,24 @@ check "stop when idle is a no-op" bash -c "$(declare -f run_ad); T='$T' A='$A'; 
 check "failed preflight never records" bash -c "$(declare -f run_ad); T='$T' A='$A'; out=\$(run_ad idle toggle 1); [ -z \"\$out\" ]"
 check "cancel while recording cancels" bash -c "$(declare -f run_ad); T='$T' A='$A'; [ \"\$(run_ad recording cancel)\" = 'record cancel;' ]"
 
+echo "# shortcuts (isolated config)"
+SC="$ROOT/bin/justsay-shortcuts"
+mkdir -p "$T/scfg/omarchy/defaults" "$T/srt"; printf 'justsay\n' >"$T/scfg/omarchy/defaults/dictation"
+sc() { XDG_CONFIG_HOME="$T/scfg" XDG_RUNTIME_DIR="$T/srt" JUSTSAY_SKIP_HYPR_RELOAD=1 "$SC" "$@"; }
+check "shortcuts preset capslock writes config and Lua hook" bash -c "$(declare -f sc); T='$T'; SC='$SC'; sc preset capslock >/dev/null && jq -e '.push_to_talk == [\"capslock\"] and .toggle == [\"alt+space\"]' '$T/scfg/justsay/shortcuts.json' && grep -q 'code:66' '$T/scfg/justsay/shortcuts.lua' && grep -q 'caps:none' '$T/scfg/justsay/shortcuts.lua'"
+check "shortcuts add/set aliases and mouse buttons" bash -c "$(declare -f sc); T='$T'; SC='$SC'; sc add push-to-talk right-alt, mouse-back >/dev/null && sc set toggle 'SUPER + F9' >/dev/null && jq -e '.push_to_talk == [\"capslock\", \"right-alt\", \"mouse-back\"] and .toggle == [\"SUPER + F9\"]' '$T/scfg/justsay/shortcuts.json' && grep -q 'mouse:275' '$T/scfg/justsay/shortcuts.lua' && grep -q 'ALT + Alt_R' '$T/scfg/justsay/shortcuts.lua' && grep -q 'SUPER + F9' '$T/scfg/justsay/shortcuts.lua'"
+check "shortcuts rejects unsafe key and keeps config" bash -c "$(declare -f sc); T='$T'; SC='$SC'; ! sc set toggle 'bad\"key' >/dev/null 2>&1 && jq -e '.toggle == [\"SUPER + F9\"]' '$T/scfg/justsay/shortcuts.json'"
+check "shortcuts remove and none clear lists" bash -c "$(declare -f sc); T='$T'; SC='$SC'; sc remove push-to-talk mouse-back >/dev/null && sc set toggle none >/dev/null && jq -e '.push_to_talk == [\"capslock\", \"right-alt\"] and .toggle == []' '$T/scfg/justsay/shortcuts.json' && ! grep -q 'SUPER + F9' '$T/scfg/justsay/shortcuts.lua'"
+check "shortcuts dispatch through justsay CLI" bash -c "XDG_CONFIG_HOME='$T/scfg' XDG_RUNTIME_DIR='$T/srt' JUSTSAY_SKIP_HYPR_RELOAD=1 JUSTSAY_BIN_HOME='$T/sbin' '$ROOT/bin/justsay' shortcuts preset default >/dev/null && jq -e '.push_to_talk == [\"right-alt\"] and .toggle == [\"alt+space\"]' '$T/scfg/justsay/shortcuts.json'"
+check "generated shortcuts Lua parses" bash -c "command -v luajit >/dev/null || exit 0; luajit -bl '$T/scfg/justsay/shortcuts.lua' >/dev/null"
+
 echo "# plugin manifest"
 if command -v omarchy-plugin-validate >/dev/null; then
   check "omarchy plugin validate" omarchy-plugin-validate "$ROOT"
 else
   check "manifest is valid JSON" jq -e '.schemaVersion == 1 and .id == "justsay"' "$ROOT/manifest.json"
 fi
-check "bash syntax" bash -c "for f in '$ROOT'/bin/justsay '$ROOT'/bin/omarchy-*; do bash -n \"\$f\" || exit 1; done"
+check "bash syntax" bash -c "for f in '$ROOT'/bin/justsay '$ROOT'/bin/justsay-shortcuts '$ROOT'/bin/omarchy-*; do bash -n \"\$f\" || exit 1; done"
 
 echo; echo "$pass passed, $fail failed"
 (( fail == 0 ))

@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""Small, format-preserving editors used by the Just Say installer.
+"""Small, format-preserving editors used by the Codex Dictation installer.
 
   justsay-edit toml-set   FILE SECTION KEY VALUE   # VALUE is a raw TOML literal
   justsay-edit toml-get   FILE SECTION KEY       # prints raw literal, exit 1 if absent

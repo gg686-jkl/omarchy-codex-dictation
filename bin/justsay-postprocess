@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""Voxtype [output.post_process] filter for Just Say.
+"""Voxtype [output.post_process] filter for Codex Dictation.
 
 Reads the transcript on stdin and prints the text Voxtype should insert.
 
@@ -146,18 +146,18 @@ def main() -> int:
     raw = sys.stdin.read()
     text = sanitize(raw)
     if not text:
-        notify("Just Say", "No speech detected — nothing inserted.")
+        notify("Codex Dictation", "No speech detected — nothing inserted.")
         return 0
     text = sanitize(apply_dictionary(text))
     if not text:
-        notify("Just Say", "No speech detected — nothing inserted.")
+        notify("Codex Dictation", "No speech detected — nothing inserted.")
         return 0
     if not focused():
         r = run(os.environ.get("JUSTSAY_CLIP_CMD", "wl-copy"), data=text)
         if r and r.returncode == 0:
-            notify("Just Say: copied to clipboard", "No focused input found, so the text was not typed.")
+            notify("Codex Dictation: copied to clipboard", "No focused input found, so the text was not typed.")
         else:
-            notify("Just Say: could not insert text", "No focused input and the clipboard is unavailable.")
+            notify("Codex Dictation: could not insert text", "No focused input and the clipboard is unavailable.")
         return 0
     sys.stdout.write(text)
     return 0

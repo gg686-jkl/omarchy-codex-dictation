@@ -1,0 +1,380 @@
+#!/usr/bin/env -S python3 -I -B
+"""Codex Dictation cloud bridge using Codex Desktop's transcribe protocol.
+
+Voxtype (remote Whisper mode) records WAV and POSTs it to this loopback
+OpenAI-compatible endpoint.  Codex Dictation:
+
+* validates the local API key (Authorization: Bearer <CODEX_ASR_SERVER_KEY>);
+* transcodes the recording to full-band 48 kHz monoaural WebM/Opus, the
+  format Codex Desktop itself uploads;
+* forwards it to https://chatgpt.com/backend-api/transcribe using the
+  ChatGPT/Codex login in ~/.codex/auth.json (no API key, no local model, no GPU);
+* returns the OpenAI-style {"text": "..."} response to Voxtype.
+
+Audio stays in memory, nothing is written to disk, transcripts are never logged.
+"""
+import base64
+import hmac
+import io
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("JUSTSAY_PORT", "8788"))
+LOCAL_KEY = os.environ.get("CODEX_ASR_SERVER_KEY") or os.environ.get("JUSTSAY_SERVER_KEY") or ""
+ENDPOINT = os.environ.get("JUSTSAY_TRANSCRIBE_ENDPOINT", "https://chatgpt.com/backend-api/transcribe")
+DESKTOP_VERSION = os.environ.get("JUSTSAY_CODEX_DESKTOP_VERSION", "26.721.41059")
+UPSTREAM_TIMEOUT = float(os.environ.get("JUSTSAY_UPSTREAM_TIMEOUT", "60"))
+MAX_UPLOAD = 25 * 1024 * 1024
+MAX_RESPONSE = 4 * 1024 * 1024
+LOG_LOCK = threading.Lock()
+SLOTS = threading.BoundedSemaphore(2)
+
+
+class BridgeError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def log(message):
+    with LOG_LOCK:
+        print(time.strftime("%Y-%m-%dT%H:%M:%S%z ") + message, file=sys.stderr, flush=True)
+
+
+def codex_home():
+    return os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+
+
+def jwt_claims(token):
+    try:
+        payload = token.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        data = json.loads(base64.urlsafe_b64decode(payload.encode("ascii")))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def load_auth():
+    path = os.path.join(codex_home(), "auth.json")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        raise BridgeError(401, "No ChatGPT/Codex login — run: codex login")
+    except (OSError, ValueError):
+        raise BridgeError(401, "Could not read the ChatGPT/Codex login — run: codex login")
+    tokens = data.get("tokens") if isinstance(data, dict) else None
+    if not isinstance(tokens, dict):
+        raise BridgeError(401, "No ChatGPT/Codex login — run: codex login")
+    access = tokens.get("access_token")
+    if not isinstance(access, str) or not access:
+        raise BridgeError(401, "No ChatGPT/Codex login — run: codex login")
+    claims = jwt_claims(access)
+    exp = claims.get("exp")
+    if isinstance(exp, (int, float)) and exp <= time.time() + 10:
+        raise BridgeError(401, "ChatGPT/Codex login expired — run: codex login")
+    account = tokens.get("account_id")
+    if not isinstance(account, str) or not account:
+        auth_claims = claims.get("https://api.openai.com/auth")
+        if isinstance(auth_claims, dict):
+            account = auth_claims.get("chatgpt_account_id")
+    return access, account if isinstance(account, str) and account else None
+
+
+def describe_wav(data):
+    try:
+        with wave.open(io.BytesIO(data), "rb") as w:
+            rate = w.getframerate()
+            channels = w.getnchannels()
+            seconds = w.getnframes() / float(rate) if rate else 0.0
+            return rate, channels, seconds
+    except Exception:
+        return None
+
+
+def encode_webm(audio, raw_pcm=False):
+    """Produce 48 kHz mono Opus in WebM, Codex Desktop's audio format."""
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+    if raw_pcm:
+        cmd += ["-f", "s16le", "-ar", "48000", "-ac", "1"]
+    cmd += [
+        "-i", "pipe:0", "-vn", "-ac", "1", "-ar", "48000",
+        "-c:a", "libopus", "-b:a", "64k", "-application", "audio",
+        "-f", "webm", "pipe:1",
+    ]
+    try:
+        proc = subprocess.run(cmd, input=audio, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        raise BridgeError(502, "Audio encoder (ffmpeg) is unavailable or failed")
+    if proc.returncode != 0 or not proc.stdout:
+        raise BridgeError(400, "Could not decode the recorded audio")
+    return proc.stdout
+
+
+def take_parallel_capture():
+    """Adapter records the clean PipeWire mic at 48 kHz while Voxtype records.
+
+    Voxtype's remote-wav path always downsamples to 16 kHz, so the adapter keeps
+    this temporary raw capture in $XDG_RUNTIME_DIR/justsay.  It is memory-backed
+    and consumed once; fall back to Voxtype's WAV when absent or stale.
+    """
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    path = os.path.join(runtime, "justsay", "capture.raw")
+    try:
+        st = os.stat(path)
+        if st.st_size < 100 or time.time() - st.st_mtime > 120:
+            return None
+        with open(path, "rb") as f:
+            data = f.read()
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return data if len(data) >= 100 else None
+    except OSError:
+        return None
+
+
+def transcribe_webm(webm):
+    token, account = load_auth()
+    boundary = "----JustSay" + uuid.uuid4().hex
+    prefix = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="audio.webm"\r\n'
+        "Content-Type: audio/webm\r\n\r\n"
+    ).encode("ascii")
+    body = prefix + webm + f"\r\n--{boundary}--\r\n".encode("ascii")
+    headers = {
+        "Authorization": "Bearer " + token,
+        "originator": "Codex Desktop",
+        "User-Agent": f"Codex Desktop/{DESKTOP_VERSION} (linux; x86_64)",
+        "Content-Type": f"multipart/form-data; boundary={boundary}",
+        "Accept": "application/json",
+    }
+    if account:
+        headers["ChatGPT-Account-Id"] = account
+    req = urllib.request.Request(ENDPOINT, data=body, method="POST", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=UPSTREAM_TIMEOUT) as resp:
+            raw = resp.read(MAX_RESPONSE)
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+        try:
+            exc.read(4096)
+        except Exception:
+            pass
+        if code in (401, 403):
+            raise BridgeError(code, "ChatGPT/Codex login was rejected — run: codex login")
+        if code == 429:
+            raise BridgeError(429, "The cloud transcription service is rate-limiting requests — wait and try again")
+        if code >= 500:
+            raise BridgeError(502, f"Cloud transcription service returned HTTP {code}")
+        raise BridgeError(502, f"Cloud transcription failed (HTTP {code})")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise BridgeError(504, "Cloud transcription timed out or is unreachable")
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise BridgeError(502, "Cloud transcription returned an invalid response")
+    text = payload.get("text") if isinstance(payload, dict) else None
+    if not isinstance(text, str):
+        text = payload.get("transcript") if isinstance(payload, dict) else None
+    if not isinstance(text, str):
+        raise BridgeError(502, "Cloud transcription returned an unexpected response")
+    return text
+
+
+def parse_multipart(body, boundary):
+    if not boundary:
+        raise BridgeError(400, "Missing multipart boundary")
+    delim = b"--" + boundary.encode("latin-1")
+    parts = body.split(delim)
+    fields = {}
+    for raw in parts[1:]:
+        if raw.startswith(b"--"):
+            break
+        if raw.startswith(b"\r\n"):
+            raw = raw[2:]
+        if raw.endswith(b"\r\n"):
+            raw = raw[:-2]
+        head, sep, data = raw.partition(b"\r\n\r\n")
+        if not sep:
+            continue
+        headers = head.decode("latin-1", "replace")
+        match = re.search(r'name="([^"]*)"', headers)
+        if not match:
+            continue
+        ctype = re.search(r"(?im)^Content-Type:\s*([^\r\n;]+)", headers)
+        fields[match.group(1)] = (data, ctype.group(1).strip() if ctype else None)
+    return fields
+
+
+def boundary_from_header(value):
+    if not value:
+        return None
+    match = re.search(r'boundary="?([^";]+)"?', value, re.I)
+    return match.group(1).strip() if match else None
+
+
+def authorized(header):
+    if not LOCAL_KEY:
+        return False
+    candidate = ""
+    if isinstance(header, str):
+        if header.lower().startswith("bearer "):
+            candidate = header[7:].strip()
+        else:
+            candidate = header.strip()
+    return bool(candidate) and hmac.compare_digest(candidate, LOCAL_KEY)
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "JustSayCodexBridge/1.0"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def _json(self, status, obj):
+        raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        try:
+            self.wfile.write(raw)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _error(self, status, message):
+        self._json(status, {"error": {"message": message, "type": "invalid_request_error"}})
+
+    def _read_chunked(self):
+        chunks = []
+        total = 0
+        while True:
+            line = self.rfile.readline(128)
+            if not line:
+                raise BridgeError(400, "Truncated request body")
+            try:
+                size = int(line.split(b";", 1)[0].strip(), 16)
+            except ValueError:
+                raise BridgeError(400, "Malformed chunked request body")
+            if size == 0:
+                while True:
+                    trailer = self.rfile.readline(8192)
+                    if trailer in (b"\r\n", b"\n", b""):
+                        break
+                break
+            total += size
+            if total > MAX_UPLOAD:
+                raise BridgeError(413, "Recording is too large")
+            chunks.append(self.rfile.read(size))
+            self.rfile.read(2)
+        return b"".join(chunks)
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/healthz":
+            self._json(200, {"ok": True, "bridge": "justsay-codex-bridge", "audio": "webm-opus-48k"})
+        else:
+            self._json(404, {"error": {"message": "not found"}})
+
+    def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        if path != "/v1/audio/transcriptions":
+            self._json(404, {"error": {"message": "not found"}})
+            return
+        if not authorized(self.headers.get("Authorization") or self.headers.get("api-key")):
+            self._error(401, "unauthorized")
+            return
+        started = time.monotonic()
+        try:
+            if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+                body = self._read_chunked()
+            else:
+                try:
+                    length = int(self.headers.get("Content-Length") or "0")
+                except ValueError:
+                    raise BridgeError(400, "Missing Content-Length")
+                if length <= 0:
+                    raise BridgeError(400, "Empty request body")
+                if length > MAX_UPLOAD:
+                    raise BridgeError(413, "Recording is too large")
+                body = self.rfile.read(length)
+                if len(body) != length:
+                    raise BridgeError(400, "Truncated request body")
+            ctype = self.headers.get("Content-Type") or ""
+            fields = parse_multipart(body, boundary_from_header(ctype))
+            item = fields.get("file")
+            if not item:
+                raise BridgeError(400, "Missing audio file")
+            audio, _ = item
+            parallel = take_parallel_capture()
+            if parallel:
+                webm = encode_webm(parallel, raw_pcm=True)
+                meta = f"pcm48k 1ch {len(parallel) / (48000.0 * 2):.1f}s"
+            else:
+                info = describe_wav(audio)
+                if info:
+                    rate, channels, seconds = info
+                    meta = f"wav {rate}Hz {channels}ch {seconds:.1f}s"
+                else:
+                    meta = f"audio {len(audio)}B"
+                webm = encode_webm(audio)
+            if not SLOTS.acquire(timeout=UPSTREAM_TIMEOUT):
+                raise BridgeError(429, "Bridge is busy")
+            try:
+                text = transcribe_webm(webm)
+            finally:
+                SLOTS.release()
+            self._json(200, {"text": text})
+            log(f"200 {meta} -> webm {len(webm)}B, {time.monotonic() - started:.2f}s")
+        except BridgeError as exc:
+            self._error(exc.status, exc.message)
+            log(f"{exc.status} {exc.message} ({time.monotonic() - started:.2f}s)")
+        except Exception:
+            self._error(500, "Internal bridge error")
+            log("500 internal bridge error")
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def main():
+    if not LOCAL_KEY:
+        log("missing CODEX_ASR_SERVER_KEY; refusing to start")
+        return 1
+    server = Server((HOST, PORT), Handler)
+    def stop(*_args):
+        threading.Thread(target=server.shutdown, daemon=True).start()
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    log(f"listening on {HOST}:{PORT} (Codex Desktop protocol, 48 kHz WebM/Opus)")
+    try:
+        server.serve_forever(poll_interval=0.2)
+    finally:
+        server.server_close()
+        log("stopped")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

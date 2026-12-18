@@ -27,7 +27,7 @@ trap cleanup EXIT
 state() { voxtype status 2>/dev/null; }
 wait_state() { local want=$1 _i; for _i in $(seq 1 ${2:-100}); do [[ $(state) == "$want" ]] && return 0; sleep 0.1; done; return 1; }
 
-mod=$(pactl load-module module-null-sink sink_name=justsay_vmic channel_map=mono rate=16000)
+mod=$(pactl load-module module-null-sink sink_name=justsay_vmic channel_map=mono rate=48000)
 pactl set-default-source justsay_vmic.monitor
 
 foot --app-id justsay-e2e -e nvim --clean --listen "$sock" -c startinsert "$T/out.txt" >/dev/null 2>&1 &

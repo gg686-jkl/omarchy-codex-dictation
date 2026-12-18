@@ -1,0 +1,437 @@
+#!/bin/bash
+# Codex Dictation shortcut configuration and Omarchy backend integration.
+# Source of truth: ~/.config/justsay/shortcuts.json
+# Generated hook:   ~/.config/justsay/shortcuts.lua (loaded by Omarchy)
+set -euo pipefail
+
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+ENV_DIR="$CONFIG_HOME/justsay"
+CONFIG="$ENV_DIR/shortcuts.json"
+LUA="$ENV_DIR/shortcuts.lua"
+
+say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
+ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[31mcodex-dictation shortcuts:\033[0m %s\n' "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+usage() {
+  cat <<'EOF'
+Codex Dictation shortcuts — configure push-to-talk and toggle keys
+
+Usage: codex-dictation shortcuts [command]
+  show                         Show configured keys and live Caps Lock state
+  set <kind> <keys...>         Replace a key list (comma or space separated)
+  add <kind> <keys...>         Add keys to a list
+  remove <kind> <keys...>      Remove keys from a list
+  preset <default|capslock>    Apply a ready-made preset
+  reset                        Reset to Omarchy defaults (Right Alt / Alt+Space)
+  apply                        Regenerate shortcuts.lua and reload Hyprland
+
+  <kind> is push-to-talk (or hold/ptt) or toggle.
+  <keys> can be friendly aliases or any Hyprland key spec:
+    capslock, right-alt, left-alt, right-ctrl, left-ctrl,
+    right-shift, left-shift, right-super, left-super,
+    mouse-back, mouse-forward, mouse-middle,
+    or a Hyprland spec such as 'SUPER + F9', 'F9', 'code:66', 'mouse:275'.
+  Use 'none' to clear a list.
+
+Examples:
+  codex-dictation shortcuts preset capslock
+  codex-dictation shortcuts add push-to-talk right-alt
+  codex-dictation shortcuts add push-to-talk mouse-back
+  codex-dictation shortcuts set toggle 'SUPER + F9'
+  codex-dictation shortcuts remove push-to-talk right-alt
+EOF
+}
+
+default_config() {
+  cat <<'JSON'
+{
+  "push_to_talk": [
+    "right-alt"
+  ],
+  "toggle": [
+    "alt+space"
+  ]
+}
+JSON
+}
+
+ensure_config() {
+  mkdir -p "$ENV_DIR"
+  if [[ ! -f $CONFIG ]]; then
+    default_config >"$CONFIG"
+  fi
+}
+
+trim() {
+  local s=$1
+  s=${s#"${s%%[![:space:]]*}"}
+  s=${s%"${s##*[![:space:]]}"}
+  printf '%s' "$s"
+}
+
+normalize_key() {
+  local raw low
+  raw=$(trim "$1")
+  low=${raw,,}
+  case $low in
+    capslock|caps|caps_lock|caps-lock) printf 'capslock' ;;
+    right-alt|right_alt|rightalt|alt_r|altgr) printf 'right-alt' ;;
+    left-alt|left_alt|leftalt|alt_l) printf 'left-alt' ;;
+    right-ctrl|right_ctrl|rightctrl|control_r|right-control) printf 'right-ctrl' ;;
+    left-ctrl|left_ctrl|leftctrl|control_l|left-control) printf 'left-ctrl' ;;
+    right-shift|right_shift|rightshift|shift_r) printf 'right-shift' ;;
+    left-shift|left_shift|leftshift|shift_l) printf 'left-shift' ;;
+    right-super|right_super|rightsuper|super_r|right-meta) printf 'right-super' ;;
+    left-super|left_super|leftsuper|super_l|left-meta) printf 'left-super' ;;
+    mouse-back|mouseback|mouse4|mouse:275) printf 'mouse-back' ;;
+    mouse-forward|mouseforward|mouse5|mouse:276) printf 'mouse-forward' ;;
+    mouse-middle|mousemiddle|mouse:274) printf 'mouse-middle' ;;
+    'alt+space'|'alt + space'|'alt-space') printf 'alt+space' ;;
+    none|off) printf '' ;;
+    *) printf '%s' "$raw" ;;
+  esac
+}
+
+valid_key_spec() {
+  local s=$1 re='^[-A-Za-z0-9_+:. ]+$'
+  [[ ${#s} -ge 1 && ${#s} -le 80 ]] || return 1
+  [[ $s =~ $re ]] || return 1
+  [[ $s =~ [A-Za-z0-9] ]] || return 1
+}
+
+resolve_spec() {
+  case $1 in
+    capslock) printf 'code:66' ;;
+    right-alt) printf 'ALT + Alt_R' ;;
+    left-alt) printf 'ALT + Alt_L' ;;
+    right-ctrl) printf 'CTRL + Control_R' ;;
+    left-ctrl) printf 'CTRL + Control_L' ;;
+    right-shift) printf 'SHIFT + Shift_R' ;;
+    left-shift) printf 'SHIFT + Shift_L' ;;
+    right-super) printf 'SUPER + Super_R' ;;
+    left-super) printf 'SUPER + Super_L' ;;
+    mouse-back) printf 'mouse:275' ;;
+    mouse-forward) printf 'mouse:276' ;;
+    mouse-middle) printf 'mouse:274' ;;
+    alt+space) printf 'ALT + SPACE' ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+key_label() {
+  case $1 in
+    capslock) printf 'Caps Lock' ;;
+    right-alt) printf 'Right Alt' ;;
+    left-alt) printf 'Left Alt' ;;
+    right-ctrl) printf 'Right Ctrl' ;;
+    left-ctrl) printf 'Left Ctrl' ;;
+    right-shift) printf 'Right Shift' ;;
+    left-shift) printf 'Left Shift' ;;
+    right-super) printf 'Right Super' ;;
+    left-super) printf 'Left Super' ;;
+    mouse-back) printf 'Mouse Back' ;;
+    mouse-forward) printf 'Mouse Forward' ;;
+    mouse-middle) printf 'Mouse Middle' ;;
+    alt+space) printf 'Alt+Space' ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+shortcut_kind() {
+  case ${1,,} in
+    push-to-talk|push_to_talk|ptt|hold) printf 'push_to_talk' ;;
+    toggle) printf 'toggle' ;;
+    *) die "unknown shortcut kind '$1' (use push-to-talk or toggle)" ;;
+  esac
+}
+
+labels_for() {
+  local kind=$1 out=() raw n label
+  while IFS= read -r raw; do
+    [[ -n $raw ]] || continue
+    n=$(normalize_key "$raw")
+    out+=("$(key_label "$n")")
+  done < <(jq -r --arg k "$kind" '.[$k][]' "$CONFIG")
+  if (( ${#out[@]} == 0 )); then
+    printf '(none)'
+  else
+    local joined='' label
+    for label in "${out[@]}"; do
+      [[ -n $joined ]] && joined+=', '
+      joined+=$label
+    done
+    printf '%s' "$joined"
+  fi
+}
+
+summary() {
+  ensure_config
+  local hold toggle out=''
+  hold=$(labels_for push_to_talk)
+  toggle=$(labels_for toggle)
+  [[ $hold != '(none)' ]] && out="hold $hold (push-to-talk)"
+  if [[ $toggle != '(none)' ]]; then
+    [[ -n $out ]] && out+='; '
+    out+="toggle $toggle"
+  fi
+  [[ -n $out ]] || out='no shortcuts configured'
+  printf '%s' "$out"
+}
+
+validate_config() {
+  jq -e 'type == "object" and (.push_to_talk | type == "array") and (.toggle | type == "array") and all(.push_to_talk[]; type == "string" and length > 0) and all(.toggle[]; type == "string" and length > 0)' "$CONFIG" >/dev/null 2>&1 ||
+    die "invalid $CONFIG (expected arrays push_to_talk and toggle of key strings); fix it or run: codex-dictation shortcuts reset"
+  local kind raw n
+  for kind in push_to_talk toggle; do
+    while IFS= read -r raw; do
+      [[ -n $raw ]] || continue
+      n=$(normalize_key "$raw")
+      valid_key_spec "$n" || die "invalid key '$raw' in $kind; run: codex-dictation shortcuts show"
+    done < <(jq -r --arg k "$kind" '.[$k][]' "$CONFIG")
+  done
+}
+
+generate_lua() {
+  local tmp="$LUA.tmp"
+  {
+    printf '%s\n' '-- Generated by Codex Dictation. Edit ~/.config/justsay/shortcuts.json,'
+    printf '%s\n' '-- then run: codex-dictation shortcuts apply'
+    printf '%s\n' 'local cfg = {'
+    printf '%s\n' '  push_to_talk = {'
+    local raw n spec extra
+    while IFS= read -r raw; do
+      [[ -n $raw ]] || continue
+      n=$(normalize_key "$raw")
+      spec=$(resolve_spec "$n")
+      extra=''
+      case $n in
+        capslock) extra=', capslock = true, single = true' ;;
+        right-alt) extra=', right_alt = true' ;;
+        left-alt|right-ctrl|left-ctrl|right-shift|left-shift|right-super|left-super) extra=', single = true' ;;
+        *)
+          if [[ $spec != *+* && $spec != *' + '* ]]; then extra=', single = true'; fi ;;
+      esac
+      printf '    { spec = "%s"%s },\n' "$spec" "$extra"
+    done < <(jq -r '.push_to_talk[]' "$CONFIG")
+    printf '%s\n' '  },' '  toggle = {'
+    while IFS= read -r raw; do
+      [[ -n $raw ]] || continue
+      n=$(normalize_key "$raw")
+      spec=$(resolve_spec "$n")
+      printf '    "%s",\n' "$spec"
+    done < <(jq -r '.toggle[]' "$CONFIG")
+    printf '%s\n' '  },' '}'
+    cat <<'LUA'
+
+-- Codex Dictation owns Omarchy's dictation keys while selected as the dictation backend.
+for _, keys in ipairs({ "ALT + SPACE", "ALT + Alt_R", "ALT + ISO_Level3_Shift" }) do
+  pcall(hl.unbind, keys)
+end
+
+local function caps_enabled()
+  for _, key in ipairs(cfg.push_to_talk) do
+    if key.capslock then return true end
+  end
+  return false
+end
+
+if caps_enabled() then
+  local opts = hl.get_config("input.kb_options") or ""
+  local parts = {}
+  for part in (opts .. ","):gmatch("([^,]*),") do
+    if part ~= "" and part ~= "caps:none" and part ~= "omarchy:shift_caps_compose" then
+      parts[#parts + 1] = part
+    end
+  end
+  parts[#parts + 1] = "caps:none"
+  hl.config({ input = { kb_options = table.concat(parts, ",") } })
+end
+
+local keyboard = require("default.hypr.keyboard")
+local altgr = keyboard.altgr and keyboard.altgr() or false
+
+local function bind_hold(spec, opts)
+  pcall(hl.unbind, spec)
+  o.bind_hold(spec, "Start dictation (push-to-talk)", "omarchy-dictation start", "Stop dictation (push-to-talk)", "omarchy-dictation stop", opts)
+end
+
+for _, key in ipairs(cfg.push_to_talk) do
+  if key.right_alt then
+    local opts = { ignore_mods = true }
+    if altgr then
+      opts.long_press = true
+      opts.non_consuming = true
+      bind_hold("ALT + Alt_R", opts)
+      bind_hold("ALT + ISO_Level3_Shift", opts)
+    else
+      bind_hold(key.spec, opts)
+    end
+  else
+    local opts = {}
+    if key.single then opts.ignore_mods = true end
+    bind_hold(key.spec, opts)
+  end
+end
+
+for _, spec in ipairs(cfg.toggle) do
+  pcall(hl.unbind, spec)
+  o.bind(spec, "Toggle dictation", "omarchy-dictation toggle")
+end
+LUA
+  } >"$tmp"
+  mv -f "$tmp" "$LUA"
+}
+
+reload_hyprland() {
+  if [[ -n ${JUSTSAY_SKIP_HYPR_RELOAD:-} ]]; then
+    return 0
+  fi
+  if ! have hyprctl || [[ -z ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+    printf 'Note: Hyprland is not reachable; shortcuts will load on the next Hyprland reload.\n' >&2
+    return 0
+  fi
+  if ! hyprctl reload >/dev/null 2>&1; then
+    warn "hyprctl reload failed; run 'hyprctl reload' after fixing Hyprland"
+    return 0
+  fi
+  local errors
+  errors=$(hyprctl configerrors 2>/dev/null || true)
+  if [[ -n $errors ]]; then
+    warn "Hyprland reported config errors:"
+    printf '%s\n' "$errors" >&2
+  fi
+}
+
+apply() {
+  ensure_config
+  validate_config
+  generate_lua
+  local backend=''
+  [[ -r $CONFIG_HOME/omarchy/defaults/dictation ]] && backend=$(<"$CONFIG_HOME/omarchy/defaults/dictation")
+  if [[ $backend != justsay ]]; then
+    printf 'Note: Codex Dictation is not the active dictation backend; these shortcuts load when it is selected.\n' >&2
+  fi
+  reload_hyprland
+  ok "saved $CONFIG"
+  ok "generated $LUA"
+  if [[ -z ${JUSTSAY_SKIP_HYPR_RELOAD:-} && -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && have hyprctl; then
+    ok "Hyprland reloaded"
+  fi
+}
+
+live_kb_options() {
+  have hyprctl || return 0
+  hyprctl getoption input:kb_options 2>/dev/null | awk -F': ' '/^str:/ { print $2; exit }'
+}
+
+show() {
+  ensure_config
+  validate_config
+  printf 'Push-to-talk: %s\n' "$(labels_for push_to_talk)"
+  printf 'Toggle:       %s\n' "$(labels_for toggle)"
+  printf 'Config:       %s\n' "$CONFIG"
+  printf 'Generated:    %s (%s)\n' "$LUA" "$([[ -f $LUA ]] && echo present || echo missing)"
+  if jq -e '.push_to_talk | index("capslock") != null' "$CONFIG" >/dev/null 2>&1; then
+    local opts; opts=$(live_kb_options || true)
+    if [[ -n $opts ]]; then
+      if [[ $opts == *caps:none* && $opts != *omarchy:shift_caps_compose* ]]; then
+        printf '%s\n' 'Caps Lock:    normal lock/compose disabled (caps:none)'
+      else
+        printf '%s\n' 'Caps Lock:    WARNING — Hyprland kb_options is currently "'"$opts"'".'
+        printf '%s\n' '              If ~/.config/hypr/input.lua sets kb_options, add caps:none there.'
+      fi
+    fi
+  fi
+  printf '%s\n' ''
+  printf '%s\n' 'Change with: codex-dictation shortcuts set|add|remove|preset ... (or edit the JSON and run: codex-dictation shortcuts apply)'
+  printf '%s\n' 'Caps Lock normal lock and Shift+CapsLock Compose are disabled while it is a dictation key.'
+}
+
+parse_keys() {
+  local arg token n low
+  for arg in "$@"; do
+    local IFS=','
+    for token in $arg; do
+      token=$(trim "$token")
+      [[ -n $token ]] || continue
+      low=${token,,}
+      [[ $low == none || $low == off ]] && continue
+      n=$(normalize_key "$token")
+      valid_key_spec "$n" || die "invalid key '$token' (use a basic key name or Hyprland spec such as 'SUPER + F9')"
+      printf '%s\n' "$n"
+    done
+  done
+}
+
+json_array() {
+  if (( $# == 0 )); then
+    printf '[]'
+  else
+    printf '%s\n' "$@" | jq -R . | jq -s 'reduce .[] as $x ([]; if index($x) then . else . + [$x] end)'
+  fi
+}
+
+cmd_preset() {
+  ensure_config
+  case ${1:-} in
+    default|omarchy)
+      default_config >"$CONFIG"
+      ;;
+    capslock|caps)
+      cat >"$CONFIG" <<'JSON'
+{
+  "push_to_talk": [
+    "capslock"
+  ],
+  "toggle": [
+    "alt+space"
+  ]
+}
+JSON
+      ;;
+    *) die "unknown preset '${1:-}' (available: default, capslock)" ;;
+  esac
+  apply
+  show
+}
+
+cmd_set() {
+  local mode=$1; shift
+  local kind; kind=$(shortcut_kind "${1:-}")
+  shift || true
+  (( $# > 0 )) || die "missing keys for $mode $kind; use 'none' to clear"
+  local keys_out
+  if ! keys_out=$(parse_keys "$@"); then exit 1; fi
+  local -a keys=()
+  if [[ -n $keys_out ]]; then
+    mapfile -t keys <<<"$keys_out"
+  fi
+  local arr; arr=$(json_array "${keys[@]}")
+  ensure_config
+  case $mode in
+    set) jq --argjson k "$arr" --arg kind "$kind" '.[$kind] = $k' "$CONFIG" >"$CONFIG.tmp" ;;
+    add) jq --argjson k "$arr" --arg kind "$kind" '.[$kind] = ((.[$kind] + $k) | reduce .[] as $x ([]; if index($x) then . else . + [$x] end))' "$CONFIG" >"$CONFIG.tmp" ;;
+    remove) jq --argjson k "$arr" --arg kind "$kind" '.[$kind] = (.[$kind] - $k)' "$CONFIG" >"$CONFIG.tmp" ;;
+  esac
+  mv -f "$CONFIG.tmp" "$CONFIG"
+  apply
+  show
+}
+
+sub=${1:-show}
+[[ $# -gt 0 ]] && shift || true
+case $sub in
+  show|list) show ;;
+  summary) summary; printf '\n' ;;
+  labels) labels_for "$(shortcut_kind "${1:-}")"; printf '\n' ;;
+  apply) apply ;;
+  ensure) apply ;;
+  preset) cmd_preset "${1:-}" ;;
+  reset) cmd_preset default ;;
+  set|add|remove) cmd_set "$sub" "$@" ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 64 ;;
+esac
