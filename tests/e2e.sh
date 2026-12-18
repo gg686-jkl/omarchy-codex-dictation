@@ -5,7 +5,7 @@
 #   tests/e2e.sh clip.wav [expected-substring]
 #
 # A temporary virtual microphone plays the clip, a throwaway foot+nvim window
-# receives the typed text, and the inserted text is read back over nvim's RPC
+# receives the pasted text, and the inserted text is read back over nvim's RPC
 # socket. Then it checks that the text was inserted exactly once and that no
 # newline was typed. The default source, focus and module are restored on exit.
 set -uo pipefail
@@ -14,12 +14,17 @@ clip=$(readlink -f "$clip")
 T=$(mktemp -d); sock="$T/nvim.sock"
 prev_src=$(pactl get-default-source)
 prev_win=$(hyprctl activewindow -j | jq -r '.address // empty')
-mod=""
+mod=""; footpid=""; addr=""
+focus_window() {
+  hyprctl dispatch "hl.dsp.focus({window=\"address:$1\"})" >/dev/null 2>&1 ||
+    hyprctl dispatch focuswindow "address:$1" >/dev/null 2>&1 || true
+}
 cleanup() {
   [[ -S $sock ]] && nvim --server "$sock" --remote-send '<C-\><C-N>:qa!<CR>' >/dev/null 2>&1
+  [[ -n ${footpid:-} ]] && kill "$footpid" 2>/dev/null || true
   pactl set-default-source "$prev_src" >/dev/null 2>&1
   [[ -n $mod ]] && pactl unload-module "$mod" >/dev/null 2>&1
-  [[ -n $prev_win ]] && hyprctl dispatch focuswindow "address:$prev_win" >/dev/null 2>&1
+  [[ -n $prev_win ]] && focus_window "$prev_win"
   rm -rf "$T"
 }
 trap cleanup EXIT
@@ -30,13 +35,20 @@ wait_state() { local want=$1 _i; for _i in $(seq 1 ${2:-100}); do [[ $(state) ==
 mod=$(pactl load-module module-null-sink sink_name=justsay_vmic channel_map=mono rate=48000)
 pactl set-default-source justsay_vmic.monitor
 
-foot --app-id justsay-e2e -e nvim --clean --listen "$sock" -c startinsert "$T/out.txt" >/dev/null 2>&1 &
-for _ in $(seq 1 100); do [[ -S $sock ]] && hyprctl clients -j | jq -e 'any(.[]; .class=="justsay-e2e")' >/dev/null && break; sleep 0.1; done
+# Use the normal `foot` window class so Voxtype detects a terminal and pastes with Ctrl+Shift+V.
+foot --title=justsay-e2e -e nvim --clean --listen "$sock" -c startinsert "$T/out.txt" >/dev/null 2>&1 &
+footpid=$!
+for _ in $(seq 1 100); do
+  addr=$(hyprctl clients -j | jq -r --argjson pid "$footpid" '.[] | select(.pid == $pid) | .address' | head -1)
+  [[ -S $sock && -n $addr ]] && break
+  sleep 0.1
+done
+[[ -n $addr && -S $sock ]] || { echo "FAIL: test window did not start"; exit 1; }
 sleep 0.3
-hyprctl dispatch focuswindow class:justsay-e2e >/dev/null; sleep 0.2
-[[ $(hyprctl activewindow -j | jq -r .class) == justsay-e2e ]] || { echo "FAIL: could not focus test window"; exit 1; }
+focus_window "$addr"; sleep 0.2
+[[ $(hyprctl activewindow -j | jq -r .address) == "$addr" ]] || { echo "FAIL: could not focus test window"; exit 1; }
 # Safety: if focus ever leaves the test window, cancel so nothing types elsewhere.
-( while sleep 0.1; do c=$(hyprctl activewindow -j | jq -r .class); [[ $c == justsay-e2e ]] || { voxtype record cancel; touch "$T/aborted"; echo "ABORT: focus moved to $c" >&2; break; }; [[ -e $T/done ]] && break; done ) &
+( while sleep 0.1; do c=$(hyprctl activewindow -j | jq -r '.address // empty'); [[ $c == "$addr" ]] || { voxtype record cancel; touch "$T/aborted"; echo "ABORT: focus moved to $c" >&2; break; }; [[ -e $T/done ]] && break; done ) &
 guard=$!
 
 t0=$(date +%s%N)

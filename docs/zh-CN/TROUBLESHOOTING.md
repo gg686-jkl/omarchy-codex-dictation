@@ -18,7 +18,7 @@
 | 没有打字，文字在剪贴板里 | 当前没有聚焦输入窗口；点进输入框粘贴即可 |
 | 仅部分应用能输入 | 确认 `output.mode = "paste"`（运行 `codex-dictation install`）；粘贴模式可在 Chrome/终端中稳定工作，避免 `wtype` 逐字符输入问题 |
 | Chrome 跳转到 `support.google.com/chrome` / 长文本只插入一半 | `wtype` 0.4 会把长混合文本映射到 keycode 59（F1）。运行 `codex-dictation install` 切换到粘贴模式。 |
-| 开头几个字丢失 / 中英混合识别差 | 运行 `codex-dictation install`；它会切换到粘贴模式，并移除旧版 WebRTC 干净麦克风配置和 `PIPEWIRE_NODE` 覆盖。见[音频](AUDIO.md)。 |
+| 丢词 / 中英混合识别差 | 运行 `codex-dictation install`；它会恢复 `audio.sample_rate = 16000`，移除旧版 WebRTC 干净麦克风配置和 `PIPEWIRE_NODE` 覆盖，并切换到粘贴模式。见[音频](AUDIO.md)。 |
 | Caps Lock 会切换大写 | 确认 `codex-dictation doctor` 报告 `caps:none`；若 `~/.config/hypr/input.lua` 覆盖了 `kb_options`，请在该行加入 `caps:none` 并运行 `hyprctl reload` |
 | 快捷键无效或重复 | 运行 `codex-dictation shortcuts show` 和 `codex-dictation shortcuts apply`，并检查 `hyprctl configerrors` |
 | `shortcuts.json` 无效 | 修复该文件，或运行 `codex-dictation shortcuts reset` |
@@ -33,7 +33,7 @@ codex-dictation shortcuts show
 journalctl --user -u justsay-asr -u justsay-watch -u voxtype -n 50
 ```
 
-`codex-dictation doctor` 会检查 Voxtype 模式、粘贴输出模式、桥接身份、快捷键钩子、Caps Lock 状态、auto-submit、密钥文件权限和回环鉴权。更多失败场景见[架构](ARCHITECTURE.md)。
+`codex-dictation doctor` 会检查 Voxtype 模式、音频采样率（16000）、粘贴输出模式、快捷键钩子、Caps Lock 状态、桥接身份、auto-submit、密钥文件权限、本地密钥一致性和回环鉴权。更多失败场景见[架构](ARCHITECTURE.md)。
 
 ## 清理闲置本地 Whisper 模型（可选）
 

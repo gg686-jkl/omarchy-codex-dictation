@@ -18,7 +18,7 @@
 | nothing typed; text is on the clipboard | no input window had focus. Click into the input and paste. |
 | works in some apps only | ensure `output.mode = "paste"` (run `codex-dictation install`); paste mode works in Chrome/terminals without `wtype` per-character typing |
 | Chrome opens `support.google.com/chrome` / long text only half inserted | `wtype` 0.4 assigns long mixed text to keycode 59 (F1). Run `codex-dictation install` to switch Voxtype to paste mode. |
-| first characters missing / mixed Chinese-English accuracy poor | Run `codex-dictation install`; this switches to paste mode and removes the legacy WebRTC clean-mic config and `PIPEWIRE_NODE` override. See [Audio](AUDIO.md). |
+| dropped words / mixed Chinese-English accuracy poor | Run `codex-dictation install`; it restores `audio.sample_rate = 16000`, removes the legacy WebRTC clean-mic config and `PIPEWIRE_NODE` override, and switches to paste mode. See [Audio](AUDIO.md). |
 | Caps Lock toggles uppercase | ensure `codex-dictation doctor` reports `caps:none`; if `~/.config/hypr/input.lua` overrides `kb_options`, add `caps:none` there and run `hyprctl reload` |
 | shortcut does nothing / duplicates | run `codex-dictation shortcuts show`, then `codex-dictation shortcuts apply`; check `hyprctl configerrors` |
 | invalid `shortcuts.json` | fix it or run `codex-dictation shortcuts reset` |
@@ -33,7 +33,7 @@ codex-dictation shortcuts show
 journalctl --user -u justsay-asr -u justsay-watch -u voxtype -n 50
 ```
 
-`codex-dictation doctor` checks Voxtype mode, paste output mode, the bridge identity, shortcut hook, Caps Lock state, auto-submit, key-file permissions and loopback authentication. See [Architecture](ARCHITECTURE.md) for the failure matrix.
+`codex-dictation doctor` checks Voxtype mode, audio sample rate (16000), paste output mode, shortcut hook, Caps Lock state, bridge identity, auto-submit, key-file permissions, local key consistency and loopback authentication. See [Architecture](ARCHITECTURE.md) for the failure matrix.
 
 ## Freeing the local Whisper model (optional)
 

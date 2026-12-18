@@ -70,7 +70,7 @@ Set `"opencc": "t2s"` (requires [OpenCC](https://github.com/BYVoid/OpenCC), e.g.
 | `~/.config/justsay/shortcuts.json` | User shortcut preferences (kept across uninstall/reinstall). |
 | `~/.config/justsay/shortcuts.lua` | Generated hook for Omarchy's dictation backend; do not edit by hand. |
 | `~/.config/justsay/dictionary.json` | Optional replacement rules and OpenCC profile. |
-| `~/.config/justsay/server.env` | Loopback key (mode 0600). Managed by the installer. |
+| `~/.config/justsay/server.env` | Loopback port and local bridge key (mode 0600). Managed by the installer. |
 | `~/.config/voxtype/config.toml` | Voxtype settings changed by the installer; original values are stored in `~/.local/state/justsay/state.json`. |
 
 See [Audio](AUDIO.md), [Troubleshooting](TROUBLESHOOTING.md) and [Install](INSTALL.md).

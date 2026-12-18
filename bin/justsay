@@ -3,7 +3,7 @@
 # User-level only: never needs root, never touches ~/.codex/.
 set -euo pipefail
 
-JUSTSAY_VERSION="0.4.1"
+JUSTSAY_VERSION="0.4.2"
 
 # --- paths (all overridable for tests) ---------------------------------------
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -420,6 +420,16 @@ cmd_doctor() {
   [[ $health == *justsay-codex-bridge* ]] && ok "bridge: Codex Desktop protocol (WAV, keep-alive)" || warn "bridge is not the Codex Dictation Codex Desktop bridge"
   [[ $("$EDIT" toml-get "$VOX_CONFIG" output auto_submit 2>/dev/null) == false ]] && ok "auto_submit disabled" || warn "auto_submit not disabled"
   [[ $(stat -c %a "$ENV_FILE" 2>/dev/null) == 600 ]] && ok "key file is 0600" || warn "key file missing or not 0600"
+  if [[ -r $ENV_FILE ]]; then
+    local bridge_key vox_key
+    bridge_key=$(env_get CODEX_ASR_SERVER_KEY 2>/dev/null || true)
+    vox_key=$(env_get VOXTYPE_WHISPER_API_KEY 2>/dev/null || true)
+    if [[ -n $bridge_key && $bridge_key == "$vox_key" ]]; then
+      ok "Voxtype and bridge share the local key"
+    else
+      warn "Voxtype and bridge local keys differ (re-run: codex-dictation install)"
+    fi
+  fi
   ss -Hltn 2>/dev/null | awk '{print $4}' | grep -E ":$(port)\$" | grep -qv '^127\.0\.0\.1:' && warn "port $(port) is bound beyond loopback!" || ok "bridge bound to loopback only"
   if healthz 1; then
     local code; code=$(printf 'RIFF' | curl -s -o /dev/null -w '%{http_code}' -m 3 -F 'file=@-;filename=probe.wav' "http://127.0.0.1:$(port)/v1/audio/transcriptions")
