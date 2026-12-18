@@ -1,39 +1,147 @@
 # 架构
 
-## 组件
+Codex Dictation 的架构图一览：本地组件只监听回环地址，转写在云端完成，不使用本地 ASR 模型、GPU 或 `ffmpeg`。
 
-| 组件 | 安装后的位置 | 作用 |
-|---|---|---|
-| `omarchy-dictation-justsay` | `~/.local/bin`（符号链接） | Omarchy 听写后端适配器。`omarchy-dictation` 由配置的说话/切换按键调用它；它用 flock 串行化按键、预检失败时拒绝开始、在 Voxtype 处于 `recording`/`transcribing` 时忽略按键，只负责启动/停止 Voxtype。 |
-| `justsay`（`codex-dictation` 别名） | `~/.local/bin`（符号链接） | 命令行入口：install、activate、deactivate、status、health、preflight、shortcuts、cancel、doctor、watch、cleanup、switch-to-voxtype、rollback、uninstall。 |
-| `justsay-shortcuts` | `~/.local/share/justsay/bin` | 校验并管理 `~/.config/justsay/shortcuts.json`，生成 `~/.config/justsay/shortcuts.lua`（Omarchy 听写后端钩子）。 |
-| `shortcuts.json` / `shortcuts.lua` | `~/.config/justsay` | 用户快捷键配置与生成的 Lua 钩子。选择 `justsay` 后端时，钩子替代 Omarchy 默认听写键；仅在选中 Caps Lock 时禁用其锁定/Compose 行为；从不修改 `~/.config/hypr`。 |
-| `justsay-asr.service` | `~/.config/systemd/user` | 仅在 127.0.0.1 运行 `justsay-codex-bridge`，使用从环境文件读取的本地 Bearer 密钥（绝不出现在命令行）并启用 systemd 加固。桥接读取 `~/.codex/auth.json`，直接上传 Voxtype 的标准 WAV，并通过 `/healthz` 在用户说话期间预热的 keep-alive TLS 连接调用 Codex Desktop 转写接口。 |
-| `justsay-watch.service` | `~/.config/systemd/user` | 跟踪 Voxtype 日志中的 `Transcription failed` 并映射为通知；错误只保存在 `$XDG_RUNTIME_DIR`，不持久化。 |
-| `voxtype.service.d/justsay.conf` | drop-in | 加载 `~/.config/justsay/server.env`（向 Voxtype 提供 `VOXTYPE_WHISPER_API_KEY`），设置 `RUST_LOG=warn` 防止转写文本进入日志，并拉起上述两个服务。安装器还会设置 Voxtype `output.mode = "paste"`，避免长文本/混合文本触发 `wtype` 0.4/Chrome 的 F1 keycode 问题及首字符丢失，并保持 `audio.sample_rate = 16000`，使 Voxtype 的 remote WAV 按正常速度播放。 |
-| `justsay-postprocess` | Voxtype `[output.post_process]` | 从 stdin 读取转写文本，应用可选 `~/.config/justsay/dictionary.json` 替换，重新清洗为单行后写到 stdout。无聚焦窗口时写入剪贴板、不输出文本并发送通知。 |
-| `Widget.qml` + `manifest.json` | Omarchy shell 插件 `justsay` | 顶栏图标。监视 Voxtype 状态文件（inotify）并轮询 `codex-dictation health --json`。 |
-| 菜单项 | `~/.config/omarchy/extensions/omarchy-menu.jsonc`，位于标记之间 | *Setup › Defaults › Dictation › Codex Dictation (cloud)*、*Remove › Dictation › Codex Dictation*；同时覆盖 Voxtype 行，使选择 Voxtype 时先恢复本地设置。 |
+## 系统总览
 
-## 为什么这样设计
+```mermaid
+flowchart LR
+  subgraph USER["用户"]
+    KEY["按住 Right Alt / Caps Lock<br/>或 Alt+Space 切换"]
+    APP["当前应用<br/>浏览器、终端、编辑器、聊天窗口"]
+  end
 
-- **复用 Voxtype 而不是替换它。** Voxtype 已提供录音、OSD、带剪贴板回退的粘贴模式输入、修饰键释放等待和取消功能。其 remote Whisper 模式使用 OpenAI `/v1/audio/transcriptions` 形状，本地桥接提供同一接口。
-- **通过 Omarchy 官方后端钩子自定义快捷键。** 选择听写后端时，Omarchy 会加载 `~/.config/<backend>/shortcuts.lua`。Codex Dictation 根据 `shortcuts.json` 生成该文件：解除 Omarchy 默认听写键并绑定配置的按键，因此用户可以选择 Caps Lock、鼠标侧键、F9、组合键或全部清空，而无需编辑 `~/.config/hypr`。切换后端或移除 Codex Dictation 时恢复 Omarchy 默认绑定。
-- **改键而不是替换整个配置。** `justsay-edit` 精确修改 TOML 中指定 section 的单个 `key = value` 行并记录原始值，因此停用只恢复 Codex Dictation 改过的键，即使你之后又改了其他设置。
-- **语言 `auto`。** Voxtype remote 模式会忽略语言数组，只使用第一个值；不设置语言可让上游自动识别中文、英文和中英混说。
-- **16 kHz 采集。** Voxtype 的 remote-WAV 路径要求 `audio.sample_rate = 16000`；在 Voxtype 1.3.2 上，把采集率设得更高（例如 48000）可能上传一段慢 3 倍的 WAV。安装器固定为 16000，`doctor` 会对其他值给出警告。
-- **绝不静默回退。** 桥接或上游失败时，Voxtype 报错且不插入内容；Codex Dictation 绝不会切换到本地模型或付费 API。
+  subgraph LOCAL["本机（Omarchy / Hyprland）"]
+    HOOK["shortcuts.lua<br/>由 ~/.config/justsay/shortcuts.json 生成"]
+    ADAPT["omarchy-dictation-justsay<br/>flock + 预检 + 启停"]
+    VOX["Voxtype 守护进程<br/>录音、OSD、remote WAV、文本输出"]
+    MIC["麦克风输入<br/>16 kHz 单声道采集"]
+    POST["justsay-postprocess<br/>清洗、词表、OpenCC、焦点检查"]
+    BRIDGE["justsay-codex-bridge<br/>127.0.0.1:8788，本地 Bearer 鉴权"]
+    WATCH["justsay-watch.service<br/>错误通知"]
+  end
 
-## 失败场景（在 Omarchy 4.5 / Voxtype 1.3.2 / justsay-codex-bridge 0.4.2 上验证）
+  subgraph CLOUD["云端"]
+    API["chatgpt.com/backend-api/transcribe<br/>Codex Desktop 协议"]
+  end
 
-| 条件 | 结果 |
-|---|---|
-| 录音前桥接已停止 | 预检拒绝录音并弹窗通知。 |
-| 录音中桥接被杀 | Voxtype 记录 `Connection refused`，不插入任何内容，watcher 发送通知；systemd 重启桥接。 |
-| Codex token 过期或缺失 | 预检拒绝并提示 `codex login`；上游 401 转为通知。 |
-| 上游不可达或离线 | 桥接返回 502，不插入内容并弹窗通知；预检也会检查默认路由。 |
-| 本地密钥错误或缺失 | 桥接返回 401，`codex-dictation doctor` 会标记密钥文件缺失或本地密钥不一致。 |
-| 无语音或结果为空 | 不输入任何内容。 |
-| 无聚焦窗口 | 文字写入剪贴板并弹窗通知。 |
-| 转写进行中再次按键 | 忽略并弹窗通知。 |
-| 文本包含换行或转义符 | 压平为单行并剥离控制字符。 |
+  KEY --> HOOK --> ADAPT
+  ADAPT -->|"预检 + GET /healthz<br/>（预热 TLS）"| BRIDGE
+  ADAPT -->|"record start / stop"| VOX
+  MIC -->|"sample_rate = 16000"| VOX
+  VOX -->|"POST /v1/audio/transcriptions<br/>WAV + 本地密钥"| BRIDGE
+  BRIDGE -->|"HTTPS keep-alive TLS<br/>Codex 登录请求头"| API
+  API -->|"转写结果"| BRIDGE
+  BRIDGE --> VOX
+  VOX -->|"stdin"| POST
+  POST -->|"有聚焦窗口"| APP
+  POST -.->|"无聚焦窗口"| CLIP["写入剪贴板 + 弹窗通知"]
+  WATCH -.->|"日志：Transcription failed"| NOTE["桌面通知"]
+```
+
+## 一次听写的时序
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as 用户
+  participant A as 适配器
+  participant H as 健康检查 / 预检
+  participant B as 本地桥接
+  participant V as Voxtype
+  participant C as ChatGPT 转写接口
+  participant P as 后处理
+  participant W as 当前窗口
+
+  U->>A: 按住或切换听写键
+  A->>H: preflight --notify
+  H->>B: GET /healthz
+  B-->>H: 就绪 + 预热上游 TLS
+  H-->>A: ok
+  A->>V: record start
+  V-->>V: 采集 16 kHz 单声道 WAV
+  U->>A: 松开或切换停止
+  A->>V: record stop
+  V->>B: POST /v1/audio/transcriptions (WAV)
+  B->>C: 携带 Codex 请求头转发 WAV
+  C-->>B: 转写文本
+  B-->>V: 转写文本
+  V->>P: stdin
+  P-->>V: 清洗后的单行文本
+  alt 有聚焦输入窗口
+    V->>W: 粘贴（Ctrl+V，终端为 Ctrl+Shift+V）
+    Note over V,W: 后台恢复原剪贴板
+  else 无聚焦窗口
+    P->>W: 写入剪贴板 + 弹窗通知
+    P-->>V: 空输出，不输入任何字符
+  end
+```
+
+## 安装后的目录与文件
+
+```mermaid
+flowchart TB
+  INSTALL["codex-dictation install<br/>幂等、无需 sudo"]
+
+  subgraph BIN["~/.local/bin"]
+    CMD["codex-dictation + justsay<br/>omarchy-dictation-justsay"]
+  end
+
+  subgraph APP["~/.local/share/justsay"]
+    FILES["bin/：CLI、适配器、桥接、后处理、快捷键工具<br/>systemd/ 与 menu/ 模板"]
+  end
+
+  subgraph CONFIG["~/.config"]
+    JUSTSAY["justsay/<br/>server.env (0600)、shortcuts.json/lua<br/>可选 dictionary.json"]
+    VOXCFG["voxtype/config.toml<br/>remote 模式、16 kHz、粘贴、后处理<br/>原始值保存于 state.json"]
+    SYSTEMD["systemd/user/<br/>justsay-asr.service<br/>justsay-watch.service<br/>voxtype.service.d/justsay.conf"]
+    OMARCHY["omarchy/<br/>菜单项 + 默认后端 justsay<br/>可选插件 justsay（Widget.qml）"]
+  end
+
+  subgraph STATE["~/.local/state/justsay"]
+    ST["state.json<br/>backups/（含旧 WebRTC 配置备份）<br/>reports/（清理报告）"]
+  end
+
+  INSTALL --> CMD
+  INSTALL --> FILES
+  INSTALL --> JUSTSAY
+  INSTALL --> VOXCFG
+  INSTALL --> SYSTEMD
+  INSTALL --> OMARCHY
+  INSTALL -.-> ST
+  CMD --> FILES
+  SYSTEMD -->|EnvironmentFile| JUSTSAY
+  SYSTEMD -->|drop-in| VOXCFG
+```
+
+## 失败场景
+
+```mermaid
+flowchart TD
+  START(["触发听写"]) --> PRE{"预检通过？<br/>Voxtype + 桥接 + 登录 + 网络"}
+  PRE -->|"否：本地桥接未运行"| PREF["不录音<br/>弹窗说明原因"]
+  PRE -->|"否：登录过期或缺失"| AUTHF["提示运行 codex login<br/>不录音"]
+  PRE -->|"否：离线"| NETF["不录音<br/>绝不静默降级"]
+  PRE -->|"是"| REC["录制 16 kHz 单声道 WAV"]
+  REC -->|录音中重复按键| IGN["忽略重复按下"]
+  REC -->|录音中桥接被杀| BF["Connection refused<br/>不插入内容；watcher 弹窗通知"]
+  REC -->|停止录音| TX{"桥接上传"}
+  TX -->|转写中再次按键| TF["忽略并弹窗通知"]
+  TX -->|"上游 401/403"| UF["不插入内容<br/>通知登录过期或被拒绝"]
+  TX -->|"本地密钥不一致或缺失"| KF["桥接返回 401<br/>不插入内容；doctor 标记密钥文件/密钥不一致"]
+  TX -->|"429、5xx、超时或离线"| EF["桥接返回 502/错误<br/>不插入内容 + 通知"]
+  TX -->|"200 返回转写文本"| EMPTY{"清洗后为空？"}
+  EMPTY -->|"是"| NF["不输入任何内容<br/>无语音通知"]
+  EMPTY -->|"否"| SAN["单行清洗<br/>剥离控制符/ANSI/双向控制符 + 词表"]
+  SAN --> FOCUS{"有聚焦窗口？"}
+  FOCUS -->|"是"| PASTE["粘贴一次<br/>恢复原剪贴板"]
+  FOCUS -->|"否"| CLIPF["剪贴板回退 + 通知"]
+```
+
+## 设计约束
+
+- **只用云端：** 通过 Codex 登录使用 ChatGPT 转写；不使用本地模型、GPU、`ffmpeg`，也不回退到付费 API。
+- **音频链路：** 默认原始麦克风，16 kHz 采集；不使用 WebRTC 干净麦克风滤镜；桥接原样上传 Voxtype 的 WAV。
+- **输出安全：** 单行清洗后的文本，粘贴模式保证 Chrome/终端可靠插入，恢复剪贴板，绝不自动提交。
+- **隐私：** 密钥绝不出现在命令行参数中；桥接只记录元数据；不在磁盘保存录音或转写文本。
+- **单会话：** `flock` 串行化按键；录音或转写期间再次按键会被忽略。

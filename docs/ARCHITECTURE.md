@@ -1,39 +1,147 @@
 # Architecture
 
-## Components
+At-a-glance diagrams of Codex Dictation. Local components listen only on loopback; transcription runs in the cloud; no local ASR model, GPU or `ffmpeg` is involved.
 
-| Piece | Where it lives once installed | Role |
-|---|---|---|
-| `omarchy-dictation-justsay` | `~/.local/bin` (symlink) | Omarchy dictation-backend adapter. `omarchy-dictation` calls it from the configured push-to-talk/toggle keys. It serializes presses with a flock, refuses to start when preflight fails, ignores presses while Voxtype is `recording` or `transcribing`, and simply starts/stops Voxtype. |
-| `justsay` (`codex-dictation` alias) | `~/.local/bin` (symlink) | CLI: install, activate, deactivate, status, health, preflight, shortcuts, cancel, doctor, watch, cleanup, switch-to-voxtype, rollback, uninstall. |
-| `justsay-shortcuts` | `~/.local/share/justsay/bin` | Validates and manages `~/.config/justsay/shortcuts.json` and generates `~/.config/justsay/shortcuts.lua`, Omarchy's dictation-backend hook. |
-| `shortcuts.json` / `shortcuts.lua` | `~/.config/justsay` | User shortcut configuration and the generated Lua hook. The hook replaces Omarchy's dictation keys while `justsay` is selected, disables Caps Lock lock/Compose only when Caps Lock is chosen, and never edits `~/.config/hypr`. |
-| `justsay-asr.service` | `~/.config/systemd/user` | Runs `justsay-codex-bridge` on 127.0.0.1 only, with a local bearer key read from an env file (never on the command line) and systemd hardening. The bridge reads `~/.codex/auth.json`, uploads Voxtype's standard WAV directly, and calls the Codex Desktop transcribe endpoint over a keep-alive TLS connection prewarmed by `/healthz` while the user speaks. |
-| `justsay-watch.service` | `~/.config/systemd/user` | Follows Voxtype's journal for `Transcription failed` and maps each one to a notification. It keeps the last error in `$XDG_RUNTIME_DIR`, which is never persisted. |
-| `voxtype.service.d/justsay.conf` | drop-in | Loads `~/.config/justsay/server.env` (handing Voxtype `VOXTYPE_WHISPER_API_KEY`), sets `RUST_LOG=warn` so transcripts never reach the journal, and pulls in the two services above. The installer also sets Voxtype `output.mode = "paste"` so long/mixed text avoids the `wtype` 0.4/Chrome F1 keycode bug and first-character drops, and keeps `audio.sample_rate = 16000` so Voxtype's remote WAV plays at real-time speed. |
-| `justsay-postprocess` | Voxtype `[output.post_process]` | Reads the transcript on stdin, applies optional `~/.config/justsay/dictionary.json` replacements, re-sanitizes to a single line, and writes to stdout. With no focused window it uses the clipboard, prints nothing and sends a notification. |
-| `Widget.qml` + `manifest.json` | Omarchy shell plugin `justsay` | Bar icon. It watches Voxtype's state file (inotify) and polls `codex-dictation health --json`. |
-| menu rows | `~/.config/omarchy/extensions/omarchy-menu.jsonc`, between markers | *Setup › Defaults › Dictation › Codex Dictation (cloud)*, *Remove › Dictation › Codex Dictation*. They also override the Voxtype row so that picking Voxtype restores local settings first. |
+## System overview
 
-## Why these choices
+```mermaid
+flowchart LR
+  subgraph USER["User"]
+    KEY["Hold Right Alt / Caps Lock<br/>or Alt+Space toggle"]
+    APP["Focused application<br/>browser, terminal, editor, chat"]
+  end
 
-- **Reuse Voxtype instead of replacing it.** Voxtype already handles recording, the OSD, paste-mode insertion with clipboard fallback, modifier-release waiting and cancellation. Its remote Whisper mode speaks the OpenAI `/v1/audio/transcriptions` shape, which the local bridge serves.
-- **Customize shortcuts through Omarchy's backend hook.** Omarchy loads `~/.config/<backend>/shortcuts.lua` when a dictation backend is selected. Codex Dictation generates that file from `shortcuts.json`: it unbinds Omarchy's default dictation keys and binds the configured keys, so users can choose Caps Lock, a mouse side button, F9, a chord or nothing without editing `~/.config/hypr`. Switching to another backend/removing Codex Dictation restores Omarchy's defaults.
-- **Edit keys instead of replacing the config.** `justsay-edit` changes individual `key = value` lines in exact TOML sections and records each original value, so deactivating restores only what Codex Dictation changed, even after you've edited other settings.
-- **Language `auto`.** Voxtype's remote mode ignores language arrays and uses only the first entry. Leaving the language out lets the upstream detect zh, en and code-switched speech.
-- **16 kHz capture.** Voxtype's remote-WAV path expects `audio.sample_rate = 16000`; on Voxtype 1.3.2 a higher rate such as 48000 can upload a WAV that plays 3x too slowly. The installer pins 16000 and `doctor` flags any other value.
-- **No silent fallback.** If the bridge or upstream fails, Voxtype reports an error and inserts nothing. Codex Dictation never switches to a local model or a paid API.
+  subgraph LOCAL["Local machine (Omarchy / Hyprland)"]
+    HOOK["shortcuts.lua<br/>generated from ~/.config/justsay/shortcuts.json"]
+    ADAPT["omarchy-dictation-justsay<br/>flock + preflight + start/stop"]
+    VOX["Voxtype daemon<br/>record, OSD, remote WAV, output"]
+    MIC["Microphone input<br/>16 kHz mono capture"]
+    POST["justsay-postprocess<br/>sanitize, dictionary, OpenCC, focus check"]
+    BRIDGE["justsay-codex-bridge<br/>127.0.0.1:8788, local Bearer auth"]
+    WATCH["justsay-watch.service<br/>error notifications"]
+  end
 
-## Failure matrix (verified on Omarchy 4.5 / Voxtype 1.3.2 / justsay-codex-bridge 0.4.2)
+  subgraph CLOUD["Cloud"]
+    API["chatgpt.com/backend-api/transcribe<br/>Codex Desktop protocol"]
+  end
 
-| Condition | What happens |
-|---|---|
-| Bridge stopped before recording | Preflight refuses to record and you get a notification. |
-| Bridge killed mid-recording | Voxtype logs `Connection refused`, nothing is inserted, and the watcher sends a notification. systemd restarts the bridge. |
-| Codex token expired or missing | Preflight refuses and asks you to run `codex login`. An upstream 401 turns into a notification. |
-| Upstream unreachable or offline | The bridge returns 502, nothing is inserted, and you get a notification. Preflight also checks for a default route. |
-| Wrong or missing local key | 401 from the bridge, and `codex-dictation doctor` flags a missing key file or mismatched local keys. |
-| No speech or empty result | Nothing is typed. |
-| No focused window | Text goes to the clipboard and you get a notification. |
-| Key pressed during transcription | Ignored, with a notification. |
-| Text containing newlines or escapes | Flattened to one line, with control characters stripped. |
+  KEY --> HOOK --> ADAPT
+  ADAPT -->|"preflight + GET /healthz<br/>(prewarms TLS)"| BRIDGE
+  ADAPT -->|"record start / stop"| VOX
+  MIC -->|"sample_rate = 16000"| VOX
+  VOX -->|"POST /v1/audio/transcriptions<br/>WAV + local key"| BRIDGE
+  BRIDGE -->|"HTTPS keep-alive TLS<br/>Codex login headers"| API
+  API -->|"transcript"| BRIDGE
+  BRIDGE --> VOX
+  VOX -->|"stdin"| POST
+  POST -->|"focused window"| APP
+  POST -.->|"no focused window"| CLIP["Clipboard + notification"]
+  WATCH -.->|"journal: Transcription failed"| NOTE["Desktop notification"]
+```
+
+## A single dictation
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant A as Adapter
+  participant H as Health / preflight
+  participant B as Local bridge
+  participant V as Voxtype
+  participant C as ChatGPT transcribe
+  participant P as Post-process
+  participant W as Target window
+
+  U->>A: hold or toggle dictation key
+  A->>H: preflight --notify
+  H->>B: GET /healthz
+  B-->>H: ready + prewarm upstream TLS
+  H-->>A: ok
+  A->>V: record start
+  V-->>V: capture 16 kHz mono WAV
+  U->>A: release or toggle stop
+  A->>V: record stop
+  V->>B: POST /v1/audio/transcriptions (WAV)
+  B->>C: forward WAV with Codex headers
+  C-->>B: transcript
+  B-->>V: transcript
+  V->>P: stdin
+  P-->>V: sanitized single line
+  alt focused input window
+    V->>W: paste (Ctrl+V, terminal: Ctrl+Shift+V)
+    Note over V,W: original clipboard restored
+  else no focused window
+    P->>W: wl-copy to clipboard + notification
+    P-->>V: empty output, nothing typed
+  end
+```
+
+## Installed footprint
+
+```mermaid
+flowchart TB
+  INSTALL["codex-dictation install<br/>idempotent, no sudo"]
+
+  subgraph BIN["~/.local/bin"]
+    CMD["codex-dictation + justsay<br/>omarchy-dictation-justsay"]
+  end
+
+  subgraph APP["~/.local/share/justsay"]
+    FILES["bin/: CLI, adapter, bridge, post-process, shortcuts<br/>systemd/ and menu/ templates"]
+  end
+
+  subgraph CONFIG["~/.config"]
+    JUSTSAY["justsay/<br/>server.env (0600), shortcuts.json/lua<br/>optional dictionary.json"]
+    VOXCFG["voxtype/config.toml<br/>remote mode, 16 kHz, paste, post-process<br/>original values saved in state.json"]
+    SYSTEMD["systemd/user/<br/>justsay-asr.service<br/>justsay-watch.service<br/>voxtype.service.d/justsay.conf"]
+    OMARCHY["omarchy/<br/>menu rows + default backend justsay<br/>optional plugin justsay (Widget.qml)"]
+  end
+
+  subgraph STATE["~/.local/state/justsay"]
+    ST["state.json<br/>backups/ (including legacy WebRTC config)<br/>reports/ (cleanup reports)"]
+  end
+
+  INSTALL --> CMD
+  INSTALL --> FILES
+  INSTALL --> JUSTSAY
+  INSTALL --> VOXCFG
+  INSTALL --> SYSTEMD
+  INSTALL --> OMARCHY
+  INSTALL -.-> ST
+  CMD --> FILES
+  SYSTEMD -->|EnvironmentFile| JUSTSAY
+  SYSTEMD -->|drop-in| VOXCFG
+```
+
+## Failure paths
+
+```mermaid
+flowchart TD
+  START(["Dictation triggered"]) --> PRE{"Preflight ready?<br/>Voxtype + bridge + login + network"}
+  PRE -->|"no: local bridge down"| PREF["Record nothing<br/>notification explains why"]
+  PRE -->|"no: login expired or missing"| AUTHF["Ask user to run codex login<br/>record nothing"]
+  PRE -->|"no: offline"| NETF["Record nothing<br/>no silent fallback"]
+  PRE -->|"yes"| REC["Record 16 kHz mono WAV"]
+  REC -->|duplicate key while recording| IGN["Ignore repeated key-down"]
+  REC -->|bridge dies mid-recording| BF["Connection refused<br/>nothing inserted; watch notifies"]
+  REC -->|stop| TX{"Bridge upload"}
+  TX -->|key pressed while transcribing| TF["Ignore + notification"]
+  TX -->|"upstream 401/403"| UF["Nothing inserted<br/>notification: login expired/rejected"]
+  TX -->|"local key mismatch or missing"| KF["Bridge returns 401<br/>nothing inserted; doctor flags key file/keys"]
+  TX -->|"429, 5xx, timeout or offline"| EF["Bridge returns 502/error<br/>nothing inserted + notification"]
+  TX -->|"200 transcript"| EMPTY{"Text after sanitizing empty?"}
+  EMPTY -->|"yes"| NF["Nothing inserted<br/>no-speech notification"]
+  EMPTY -->|"no"| SAN["Single-line sanitize<br/>strip controls/ANSI/bidi + dictionary"]
+  SAN --> FOCUS{"Focused window?"}
+  FOCUS -->|"yes"| PASTE["Paste once<br/>restore clipboard"]
+  FOCUS -->|"no"| CLIPF["Clipboard fallback + notification"]
+```
+
+## Design constraints
+
+- **Cloud only:** ChatGPT transcribe via your Codex login; no local model, GPU, `ffmpeg` or paid API fallback.
+- **Audio path:** raw default microphone, 16 kHz capture; no WebRTC clean-mic filter; bridge uploads Voxtype's WAV unchanged.
+- **Output safety:** single-line sanitized text, paste mode for reliable Chrome/terminal insertion, clipboard restored, never auto-submit.
+- **Privacy:** credentials never appear in argv; bridge logs metadata only; no recordings or transcripts stored on disk.
+- **Single session:** `flock` serializes key presses; presses during recording or transcription are ignored.
