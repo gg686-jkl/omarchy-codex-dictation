@@ -7,7 +7,8 @@ Codex Dictation is a cloud dictation backend for [Omarchy](https://omarchy.org).
 ## Requirements
 
 - Omarchy 4.x with **Voxtype** installed (*Install › AI › Dictation › Voxtype*)
-- A ChatGPT login for Codex CLI (`codex login`; `~/.codex/auth.json` must exist)
+- The **Codex CLI** logged in to ChatGPT (`codex login`; `~/.codex/auth.json` must exist). This uses your ChatGPT subscription, not an OpenAI API key.
+- Network access to ChatGPT.
 - x86_64 or aarch64 Linux with `jq`, `curl`, `python3` and `ffmpeg` (already shipped by Omarchy)
 - Optional: `parec` (PipeWire/PulseAudio) for the 48 kHz parallel microphone capture; without it Codex Dictation falls back to Voxtype's 16 kHz WAV
 

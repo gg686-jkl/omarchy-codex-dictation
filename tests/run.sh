@@ -145,7 +145,8 @@ if command -v omarchy-plugin-validate >/dev/null; then
 else
   check "manifest is valid JSON" jq -e '.schemaVersion == 1 and .id == "justsay"' "$ROOT/manifest.json"
 fi
-check "bash syntax" bash -c "for f in '$ROOT'/bin/justsay '$ROOT'/bin/justsay-shortcuts '$ROOT'/bin/omarchy-*; do bash -n \"\$f\" || exit 1; done"
+check "bash syntax" bash -c "for f in '$ROOT'/bin/justsay '$ROOT'/bin/justsay-shortcuts '$ROOT'/bin/omarchy-* '$ROOT'/install.sh '$ROOT'/tests/*.sh; do bash -n \"\$f\" || exit 1; done"
+check "python sources parse" python3 -I -B -c "import ast,sys; [ast.parse(open(p,encoding='utf-8').read(), p) for p in sys.argv[1:]]" "$ROOT/bin/justsay-codex-bridge" "$ROOT/bin/justsay-edit" "$ROOT/bin/justsay-postprocess"
 
 echo; echo "$pass passed, $fail failed"
 (( fail == 0 ))

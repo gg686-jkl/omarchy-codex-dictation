@@ -2,17 +2,32 @@
 
 [English](README.md) · **中文**
 
-面向 [Omarchy](https://omarchy.org) 的云端语音输入插件。按住说话键说话，文字自动出现在光标处；复用你已有的 ChatGPT / Codex 登录完成转写，无需本地模型、GPU 或额外 API Key。录音、OSD 与文本输入由 Voxtype 负责，说话/切换快捷键可自由自定义。
+**面向 [Omarchy](https://omarchy.org) 的全应用 GPT 语音输入工具，复用你的 ChatGPT/Codex 订阅。** 在浏览器、终端、编辑器、聊天窗口等任何能打字的地方，按住快捷键说话，松开后文字直接出现在光标处。无需本地模型、GPU 或 OpenAI API Key。
 
-## 快速开始
+| 一眼看懂 | |
+|---|---|
+| **用在哪** | Omarchy 里的任何应用，文字输入到当前光标 |
+| **怎么转写** | 通过 Codex Desktop 协议使用 ChatGPT/Codex 云端转写 |
+| **需要什么** | Omarchy 4.x、Voxtype、已登录的 Codex CLI、`ffmpeg` |
+| **不需要什么** | 本地 Whisper/ASR、GPU、付费 API Key |
 
-需要 Omarchy 4.x 且已安装 **Voxtype**、已通过 `codex login` 登录 ChatGPT，以及 `ffmpeg`、`jq`、`curl`、`python3`（Omarchy 默认自带）。
+## 环境要求
 
-以 Omarchy 插件方式安装：
+- **Omarchy 4.x**（Arch Linux / Hyprland / Wayland）
+- 已安装并运行 **Voxtype**：*Install › AI › Dictation › Voxtype*；用 `systemctl --user is-active voxtype` 检查
+- **Codex CLI 已登录 ChatGPT**：运行一次 `codex login`；使用现有的 ChatGPT 订阅登录（`~/.codex/auth.json`），不需要 OpenAI API Key
+- **`ffmpeg`、`jq`、`curl`、`python3`**：Omarchy 默认自带
+- **`parec`**（PipeWire/PulseAudio）：可选，用于 48 kHz 全频采集；缺少时回退到 Voxtype 的 16 kHz WAV
+- 需要能访问 ChatGPT 的网络；不会安装或启动任何本地 ASR 模型，也不使用 GPU
+
+## 安装
+
+以 Omarchy 插件方式安装（插件 id 为兼容旧安装保留 `justsay`）：
 
 ```bash
 omarchy plugin add https://github.com/gg686-jkl/omarchy-codex-dictation.git
 ~/.config/omarchy/plugins/justsay/install.sh
+omarchy plugin enable justsay        # 可选：启用顶栏状态图标
 ```
 
 或从 Git 克隆安装：
@@ -21,11 +36,12 @@ omarchy plugin add https://github.com/gg686-jkl/omarchy-codex-dictation.git
 git clone https://github.com/gg686-jkl/omarchy-codex-dictation.git && cd omarchy-codex-dictation && ./install.sh
 ```
 
-然后：
+## 使用
 
-- 按住 **Right Alt** 说话，或按 **Alt+Space** 切换听写。
-- 想用 Caps Lock：`codex-dictation shortcuts preset capslock`；自定义任意按键：`codex-dictation shortcuts`。
+- 在任意应用中按住 **Right Alt** 说话，松开即输入；也可以按 **Alt+Space** 切换听写。
+- 想用 Caps Lock 或其他按键：`codex-dictation shortcuts preset capslock`，或运行 `codex-dictation shortcuts`（支持鼠标侧键、F 键和 Hyprland 组合键）。
 - 自检：`codex-dictation doctor`。取消当前录音：`codex-dictation cancel`。
+- 输出会压成单行且绝不按回车；没有聚焦输入窗口时，文字写入剪贴板并弹窗提示。
 
 ## 文档
 

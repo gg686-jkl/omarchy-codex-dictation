@@ -11,7 +11,6 @@ DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 BIN_HOME="${JUSTSAY_BIN_HOME:-$HOME/.local/bin}"
 RUNTIME="${XDG_RUNTIME_DIR:-/tmp}/justsay"
-ASR_BIN=""
 APP_DIR="${JUSTSAY_APP_DIR:-$DATA_HOME/justsay}"
 STATE_DIR="$STATE_HOME/justsay"
 STATE_FILE="$STATE_DIR/state.json"
@@ -148,6 +147,10 @@ install_files() {
       "$SRC_DIR"/bin/justsay-codex-bridge "$SRC_DIR"/bin/justsay-shortcuts \
       "$SRC_DIR"/bin/omarchy-dictation-justsay "$SRC_DIR"/bin/omarchy-install-dictation-justsay \
       "$SRC_DIR"/bin/omarchy-remove-dictation-justsay "$APP_DIR/bin/"
+    if [[ -e $APP_DIR/bin/codex-asr ]]; then
+      rm -f -- "$APP_DIR/bin/codex-asr"
+      ok "removed obsolete codex-asr binary"
+    fi
     install -m 644 "$SRC_DIR"/systemd/* "$APP_DIR/systemd/"
     install -m 644 "$SRC_DIR"/menu/* "$APP_DIR/menu/"
   fi

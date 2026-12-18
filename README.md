@@ -2,17 +2,32 @@
 
 **English** · [中文](README.zh-CN.md)
 
-Cloud dictation for [Omarchy](https://omarchy.org). Hold a key and speak; the text appears at the cursor, transcribed with the ChatGPT/Codex login you already have. No local model, no GPU, no API key. Recording, OSD and text insertion are handled by Voxtype; push-to-talk and toggle keys are customizable.
+**System-wide voice typing for [Omarchy](https://omarchy.org), powered by your ChatGPT/Codex subscription.** Hold a key in any app — browser, terminal, editor, chat — speak, release, and the text appears at the cursor. No local model, no GPU, no OpenAI API key.
 
-## Quick start
+| At a glance | |
+|---|---|
+| **Where it works** | Any app on Omarchy, typing at the focused cursor |
+| **How it transcribes** | ChatGPT/Codex cloud via the Codex Desktop protocol |
+| **What you need** | Omarchy 4.x, Voxtype, a logged-in Codex CLI, `ffmpeg` |
+| **What you don't need** | Local Whisper/ASR, a GPU, or a paid API key |
 
-Requires Omarchy 4.x with **Voxtype**, a ChatGPT login for Codex (`codex login`), and `ffmpeg`, `jq`, `curl`, `python3` (already shipped by Omarchy).
+## Requirements
 
-Install as an Omarchy plugin:
+- **Omarchy 4.x** (Arch Linux, Hyprland/Wayland)
+- **Voxtype** installed and running: *Install › AI › Dictation › Voxtype*; verify with `systemctl --user is-active voxtype`
+- **Codex CLI logged in to ChatGPT**: run `codex login` once. It uses your existing ChatGPT subscription (`~/.codex/auth.json`), not an OpenAI API key.
+- **`ffmpeg`, `jq`, `curl`, `python3`**: already included with Omarchy
+- **`parec`** (PipeWire/PulseAudio): optional; enables 48 kHz full-band capture. Without it Codex Dictation falls back to Voxtype's 16 kHz WAV.
+- **Network access to ChatGPT**; no local ASR model or GPU is installed or started
+
+## Install
+
+As an Omarchy plugin (the plugin id remains `justsay` for upgrade compatibility):
 
 ```bash
 omarchy plugin add https://github.com/gg686-jkl/omarchy-codex-dictation.git
 ~/.config/omarchy/plugins/justsay/install.sh
+omarchy plugin enable justsay        # optional bar widget
 ```
 
 Or from a clone:
@@ -21,11 +36,12 @@ Or from a clone:
 git clone https://github.com/gg686-jkl/omarchy-codex-dictation.git && cd omarchy-codex-dictation && ./install.sh
 ```
 
-Then:
+## Use
 
-- Hold **Right Alt** (push-to-talk) or press **Alt+Space** (toggle).
-- Use Caps Lock instead: `codex-dictation shortcuts preset capslock`; choose any key: `codex-dictation shortcuts`.
-- Check the install: `codex-dictation doctor`. Cancel a recording: `codex-dictation cancel`.
+- Hold **Right Alt** in any app, speak, and release. Or press **Alt+Space** to toggle.
+- Prefer Caps Lock or another key: `codex-dictation shortcuts preset capslock` or `codex-dictation shortcuts` (supports mouse side buttons, F-keys and Hyprland chords).
+- Check the setup: `codex-dictation doctor`. Cancel a recording: `codex-dictation cancel`.
+- Output is single-line and never presses Enter. With no focused input window, text goes to the clipboard and you get a notification.
 
 ## Documentation
 

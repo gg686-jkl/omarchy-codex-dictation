@@ -169,16 +169,16 @@ labels_for() {
 
 summary() {
   ensure_config
-  local hold toggle out=''
+  local hold toggle result=''
   hold=$(labels_for push_to_talk)
   toggle=$(labels_for toggle)
-  [[ $hold != '(none)' ]] && out="hold $hold (push-to-talk)"
+  [[ $hold != '(none)' ]] && result="hold $hold (push-to-talk)"
   if [[ $toggle != '(none)' ]]; then
-    [[ -n $out ]] && out+='; '
-    out+="toggle $toggle"
+    [[ -n $result ]] && result+='; '
+    result+="toggle $toggle"
   fi
-  [[ -n $out ]] || out='no shortcuts configured'
-  printf '%s' "$out"
+  [[ -n $result ]] || result='no shortcuts configured'
+  printf '%s' "$result"
 }
 
 validate_config() {

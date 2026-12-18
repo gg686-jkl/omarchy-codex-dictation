@@ -7,7 +7,8 @@ Codex Dictation 是面向 [Omarchy](https://omarchy.org) 的云端听写后端�
 ## 环境要求
 
 - Omarchy 4.x，已安装 **Voxtype**（*Install › AI › Dictation › Voxtype*）
-- 已通过 Codex CLI 登录 ChatGPT（`codex login`，确保 `~/.codex/auth.json` 存在）
+- 已安装 **Codex CLI** 并登录 ChatGPT（`codex login`，确保 `~/.codex/auth.json` 存在）。使用你的 ChatGPT 订阅登录，不需要 OpenAI API Key。
+- 可访问 ChatGPT 的网络。
 - x86_64 或 aarch64 Linux，以及 `jq`、`curl`、`python3`、`ffmpeg`（Omarchy 默认自带）
 - 可选：`parec`（PipeWire/PulseAudio），用于录音期间并行采集 48 kHz 麦克风；缺少时会回退到 Voxtype 的 16 kHz WAV
 
