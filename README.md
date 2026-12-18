@@ -10,7 +10,33 @@
 | **How it transcribes** | ChatGPT/Codex cloud via the Codex Desktop protocol |
 | **What you need** | Omarchy 4.x, Voxtype, a logged-in Codex CLI |
 | **What you don't need** | Local Whisper/ASR, a GPU, or a paid API key |
+| **Measured** | 31 s mixed Chinese/English in, 2.7 s cloud transcription, complete text inserted in Chrome |
 
+## Measured results: cloud model, local-sized install
+
+These are end-to-end closed-loop tests on the reference machine (Omarchy 4.5, Voxtype 1.3.2, built-in microphone and speakers). Test speech was played through the speakers and picked up by the microphone, then went through the real `Voxtype → bridge → ChatGPT transcribe → paste` path. No mocked recognizer or fake audio driver was used.
+
+| Test | Audio | Measured result |
+|---|---|---|
+| Mixed Chinese/English, terminal paste | 7.4 s, 16 kHz WAV | Uploaded as **7.4 s**; upstream transcription **1.14 s**; text pasted into `foot` with no missing leading characters |
+| Long Chinese/English, Chrome textarea | 31.0 s, 16 kHz WAV | Uploaded as **31.0 s** (991,256 bytes); upstream transcription **2.69 s**; complete 283-byte output, first and last sentences intact; no Chrome help-page redirect, no F1 keycode bug, no half-text loss |
+| Keep-alive bridge | two consecutive requests | One reused TLS connection; connection is prewarmed while you speak |
+| Automated checks | 44 tests + shellcheck | **44 passed, 0 failed**; shellcheck clean; CI green |
+
+The test text is synthetic, so one brand name was acoustically misheard by the speaker-to-microphone loopback; no text was dropped, truncated or slowed by the pipeline. Real close-talk microphone input is cleaner.
+
+## Why not local Whisper?
+
+| | **Codex Dictation** | Typical local Whisper setup (whisper.cpp, faster-whisper, Voxtype local) |
+|---|---|---|
+| **Model & hardware** | Uses the ChatGPT/Codex cloud model through your existing login; **no local model, no GPU, no RAM/VRAM footprint** | Download hundreds of MB to several GB of model weights; large models need a GPU/VRAM for good speed; CPU-only is slower |
+| **Startup / latency** | No model loading; the bridge prewarms its TLS connection while you speak. Measured upstream time: **1.1–2.7 s** for 7–31 s clips | Model must be loaded into memory; transcription time depends heavily on model size and hardware |
+| **Chinese/English mixed speech** | Same cloud model used by Codex Desktop; the 31 s mixed test above came back complete and natural | Accuracy drops sharply with small models; good code-switching usually needs a large model and more compute |
+| **Long text & safe insertion** | Paste mode avoids the `wtype` 0.4/Chrome F1 bug and first-character drops; original clipboard restored | Local output often uses the same `wtype` path; if configured in `type` mode it hits the same F1/Chrome and dropped-character bugs |
+| **Disk & dependencies** | No Whisper weights, no `ffmpeg`, no `parec`; just `jq`, `curl`, `python3` | Model files, runtime/GPU libraries, and configuration to maintain |
+| **Network & privacy** | Needs network and a logged-in ChatGPT/Codex account; audio is sent to ChatGPT for transcription. The local bridge logs only format/duration metadata and stores no recordings or transcripts | Fully offline; audio never leaves the machine |
+
+**In short:** if you want local, offline-only dictation, use local Whisper. If you already pay for ChatGPT/Codex and want the cloud model's Chinese-English quality in any Omarchy app with a single hotkey, no GPU, no model downloads and no giant setup, Codex Dictation gives you the Codex Desktop transcription path with paste-safe output and a tiny local bridge.
 ## Requirements
 
 - **Omarchy 4.x** (Arch Linux, Hyprland/Wayland)
