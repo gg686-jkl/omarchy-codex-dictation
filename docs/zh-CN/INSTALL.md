@@ -71,7 +71,7 @@ codex-dictation shortcuts show  # 查看当前说话/切换按键
 1. 将 `~/.config/voxtype/config.toml`、Omarchy 菜单扩展文件和默认听写后端备份到 `~/.local/state/justsay/backups/`。
 2. 将内置 Python 桥接（`justsay-codex-bridge`）和快捷键管理工具（`justsay-shortcuts`）安装到 `~/.local/share/justsay/bin/`；不再下载第三方 ASR 二进制。
 3. 创建用户级 `justsay-asr.service`（仅监听 `127.0.0.1`，本地密钥存于权限 `0600` 的 `~/.config/justsay/server.env`）和 `justsay-watch.service`（把转写错误转成桌面通知）。桥接读取 `~/.codex/auth.json`，直接上传 Voxtype 的标准 remote WAV，并通过预热的 keep-alive TLS 连接按 Codex Desktop 请求协议调用云端接口。
-4. 仅修改以下 Voxtype 配置键：`whisper.mode = "remote"`、`remote_endpoint`、`language = "auto"`、`remote_send_auto_language = false`、`remote_timeout_secs = 60`、`audio.sample_rate = 48000`、`output.mode = "paste"`、`output.paste_keys = "auto"`、`output.restore_clipboard = true`、`output.fallback_to_clipboard = true`、`output.auto_submit = false`、`text.smart_auto_submit = false`，以及 `[output.post_process]`。粘贴模式可避开 `wtype`/Chrome 的 F1 跳转和首字符丢失问题。systemd drop-in 注入本地密钥并设置 `RUST_LOG=warn`，避免转写文本进入系统日志。
+4. 仅修改以下 Voxtype 配置键：`whisper.mode = "remote"`、`remote_endpoint`、`language = "auto"`、`remote_send_auto_language = false`、`remote_timeout_secs = 60`、`audio.sample_rate = 16000`、`output.mode = "paste"`、`output.paste_keys = "auto"`、`output.restore_clipboard = true`、`output.fallback_to_clipboard = true`、`output.auto_submit = false`、`text.smart_auto_submit = false`，以及 `[output.post_process]`。粘贴模式可避开 `wtype`/Chrome 的 F1 跳转和首字符丢失问题。systemd drop-in 注入本地密钥并设置 `RUST_LOG=warn`，避免转写文本进入系统日志。
 5. 注册 Omarchy 菜单项并将 `justsay` 设为默认听写后端（内部后端/插件 id 保持不变以兼容旧安装）。
 6. 如 `~/.config/justsay/shortcuts.json` 不存在则创建默认配置，并生成 `~/.config/justsay/shortcuts.lua`（Omarchy 听写后端钩子）。**不会修改** `~/.config/hypr/` 下的任何文件。
 

@@ -23,7 +23,7 @@
 - **Language `auto`.** Voxtype's remote mode ignores language arrays and uses only the first entry. Leaving the language out lets the upstream detect zh, en and code-switched speech.
 - **No silent fallback.** If the bridge or upstream fails, Voxtype reports an error and inserts nothing. Codex Dictation never switches to a local model or a paid API.
 
-## Failure matrix (verified on Omarchy 4.5 / Voxtype 1.3.2 / justsay-codex-bridge 0.4.0)
+## Failure matrix (verified on Omarchy 4.5 / Voxtype 1.3.2 / justsay-codex-bridge 0.4.1)
 
 | Condition | What happens |
 |---|---|

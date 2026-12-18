@@ -3,7 +3,7 @@
 # User-level only: never needs root, never touches ~/.codex/.
 set -euo pipefail
 
-JUSTSAY_VERSION="0.4.0"
+JUSTSAY_VERSION="0.4.1"
 
 # --- paths (all overridable for tests) ---------------------------------------
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -38,7 +38,7 @@ SHORTCUTS_HELPER="$SRC_DIR/bin/justsay-shortcuts"
 vox_settings() {
   local port=$1
   cat <<EOF
-audio|sample_rate|48000
+audio|sample_rate|16000
 whisper|mode|"remote"
 whisper|remote_endpoint|"http://127.0.0.1:$port"
 whisper|remote_timeout_secs|60
@@ -397,7 +397,7 @@ cmd_doctor() {
   say "Checks"
   local engine; engine=$("$EDIT" toml-get "$VOX_CONFIG" whisper mode 2>/dev/null || echo '(local default)')
   [[ $engine == '"remote"' ]] && ok "Voxtype whisper mode: remote" || warn "Voxtype whisper mode: $engine"
-  [[ $("$EDIT" toml-get "$VOX_CONFIG" audio sample_rate 2>/dev/null) == 48000 ]] && ok "Voxtype audio.sample_rate = 48000" || warn "Voxtype audio.sample_rate is not 48000 (re-run: codex-dictation install)"
+  [[ $("$EDIT" toml-get "$VOX_CONFIG" audio sample_rate 2>/dev/null) == 16000 ]] && ok "Voxtype audio.sample_rate = 16000 (remote WAV rate)" || warn "Voxtype audio.sample_rate is not 16000; remote WAV may be slowed 3x (re-run: codex-dictation install)"
   if [[ -x $SHORTCUTS_HELPER && -f $SHORTCUTS_CONFIG ]]; then
     local sc; sc=$("$SHORTCUTS_HELPER" summary 2>/dev/null || true)
     ok "shortcuts: ${sc:-configured}"

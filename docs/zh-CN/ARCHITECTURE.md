@@ -23,7 +23,7 @@
 - **语言 `auto`。** Voxtype remote 模式会忽略语言数组，只使用第一个值；不设置语言可让上游自动识别中文、英文和中英混说。
 - **绝不静默回退。** 桥接或上游失败时，Voxtype 报错且不插入内容；Codex Dictation 绝不会切换到本地模型或付费 API。
 
-## 失败场景（在 Omarchy 4.5 / Voxtype 1.3.2 / justsay-codex-bridge 0.4.0 上验证）
+## 失败场景（在 Omarchy 4.5 / Voxtype 1.3.2 / justsay-codex-bridge 0.4.1 上验证）
 
 | 条件 | 结果 |
 |---|---|
