@@ -3,7 +3,7 @@
 # User-level only: never needs root, never touches ~/.codex/.
 set -euo pipefail
 
-JUSTSAY_VERSION="0.4.2"
+JUSTSAY_VERSION="0.4.3"
 
 # --- paths (all overridable for tests) ---------------------------------------
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -209,6 +209,7 @@ install_service() {
   mv -f "$UNIT_DIR/$UNIT.tmp" "$UNIT_DIR/$UNIT"
   sed "s#@BIN_HOME@#$BIN_HOME#" "$APP_DIR/systemd/justsay-watch.service.in" >"$UNIT_DIR/$WATCH_UNIT"
   sysd daemon-reload
+  sysd reset-failed "$UNIT" >/dev/null 2>&1 || true
   sysd enable --now "$WATCH_UNIT" >/dev/null 2>&1 || warn "could not start $WATCH_UNIT"
   sysd enable --now "$UNIT" >/dev/null 2>&1 || sysd enable --now "$UNIT"
   sysd restart "$UNIT"

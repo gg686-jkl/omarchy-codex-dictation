@@ -14,7 +14,7 @@
 | 现象 | 解决方法 |
 |---|---|
 | 提示 "login expired" | 运行 `codex login`（或打开一次 Codex 刷新登录） |
-| 提示 "cloud bridge is not running" | 运行 `systemctl --user restart justsay-asr`，再执行 `codex-dictation doctor` |
+| 提示 "cloud bridge is not running" | 运行 `codex-dictation install` 修复服务单元，或执行 `systemctl --user reset-failed justsay-asr && systemctl --user start justsay-asr`，再执行 `codex-dictation doctor` |
 | 没有打字，文字在剪贴板里 | 当前没有聚焦输入窗口；点进输入框粘贴即可 |
 | 仅部分应用能输入 | 确认 `output.mode = "paste"`（运行 `codex-dictation install`）；粘贴模式可在 Chrome/终端中稳定工作，避免 `wtype` 逐字符输入问题 |
 | Chrome 跳转到 `support.google.com/chrome` / 长文本只插入一半 | `wtype` 0.4 会把长混合文本映射到 keycode 59（F1）。运行 `codex-dictation install` 切换到粘贴模式。 |

@@ -16,6 +16,11 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
+# systemd sets up the mount namespace before ExecStart, so ReadWritePaths
+# requires this directory to exist at unit start (especially after reboot).
+RuntimeDirectory=justsay
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 ReadWritePaths=%t/justsay
 LockPersonality=yes
 RestrictRealtime=yes

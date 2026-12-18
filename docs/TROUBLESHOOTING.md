@@ -14,7 +14,7 @@
 | Symptom | Fix |
 |---|---|
 | "login expired" | run `codex login` (or open Codex once to refresh the login) |
-| "cloud bridge is not running" | `systemctl --user restart justsay-asr`, then run `codex-dictation doctor` |
+| "cloud bridge is not running" | run `codex-dictation install` to repair the unit, or `systemctl --user reset-failed justsay-asr && systemctl --user start justsay-asr`; then run `codex-dictation doctor` |
 | nothing typed; text is on the clipboard | no input window had focus. Click into the input and paste. |
 | works in some apps only | ensure `output.mode = "paste"` (run `codex-dictation install`); paste mode works in Chrome/terminals without `wtype` per-character typing |
 | Chrome opens `support.google.com/chrome` / long text only half inserted | `wtype` 0.4 assigns long mixed text to keycode 59 (F1). Run `codex-dictation install` to switch Voxtype to paste mode. |

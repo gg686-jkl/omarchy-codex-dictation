@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "justsay",
   "name": "Codex Dictation",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "author": "Codex Dictation contributors",
   "license": "MIT",
   "description": "Cloud dictation for Omarchy: Voxtype + your ChatGPT/Codex login via a local Codex Desktop-protocol bridge (WAV, keep-alive TLS), paste-mode insertion for reliable Chrome and terminal input, and configurable push-to-talk shortcuts. Chinese, English and mixed speech, inserted once at the cursor.",
