@@ -4,13 +4,13 @@
 
 | 组件 | 安装后的位置 | 作用 |
 |---|---|---|
-| `omarchy-dictation-justsay` | `~/.local/bin`（符号链接） | Omarchy 听写后端适配器。`omarchy-dictation` 由配置的说话/切换按键调用它；它用 flock 串行化按键、预检失败时拒绝开始、在 Voxtype 处于 `recording`/`transcribing` 时忽略按键，并执行并行 48 kHz 干净麦克风采集。 |
+| `omarchy-dictation-justsay` | `~/.local/bin`（符号链接） | Omarchy 听写后端适配器。`omarchy-dictation` 由配置的说话/切换按键调用它；它用 flock 串行化按键、预检失败时拒绝开始、在 Voxtype 处于 `recording`/`transcribing` 时忽略按键，只负责启动/停止 Voxtype。 |
 | `justsay`（`codex-dictation` 别名） | `~/.local/bin`（符号链接） | 命令行入口：install、activate、deactivate、health、preflight、shortcuts、cancel、doctor、watch、cleanup、rollback、uninstall。 |
 | `justsay-shortcuts` | `~/.local/share/justsay/bin` | 校验并管理 `~/.config/justsay/shortcuts.json`，生成 `~/.config/justsay/shortcuts.lua`（Omarchy 听写后端钩子）。 |
 | `shortcuts.json` / `shortcuts.lua` | `~/.config/justsay` | 用户快捷键配置与生成的 Lua 钩子。选择 `justsay` 后端时，钩子替代 Omarchy 默认听写键；仅在选中 Caps Lock 时禁用其锁定/Compose 行为；从不修改 `~/.config/hypr`。 |
-| `justsay-asr.service` | `~/.config/systemd/user` | 仅在 127.0.0.1 运行 `justsay-codex-bridge`，使用从环境文件读取的本地 Bearer 密钥（绝不出现在命令行）并启用 systemd 加固。桥接读取 `~/.codex/auth.json`，在内存中把 48 kHz PCM 采集封装为 WAV，并通过 `/healthz` 在用户说话期间预热的 keep-alive TLS 连接调用 Codex Desktop 转写接口。 |
+| `justsay-asr.service` | `~/.config/systemd/user` | 仅在 127.0.0.1 运行 `justsay-codex-bridge`，使用从环境文件读取的本地 Bearer 密钥（绝不出现在命令行）并启用 systemd 加固。桥接读取 `~/.codex/auth.json`，直接上传 Voxtype 的标准 WAV，并通过 `/healthz` 在用户说话期间预热的 keep-alive TLS 连接调用 Codex Desktop 转写接口。 |
 | `justsay-watch.service` | `~/.config/systemd/user` | 跟踪 Voxtype 日志中的 `Transcription failed` 并映射为通知；错误只保存在 `$XDG_RUNTIME_DIR`，不持久化。 |
-| `voxtype.service.d/justsay.conf` | drop-in | 加载 `~/.config/justsay/server.env`（向 Voxtype 提供 `VOXTYPE_WHISPER_API_KEY` 及可选的 `PIPEWIRE_NODE` 等覆盖项），设置 `RUST_LOG=warn` 防止转写文本进入日志，并拉起上述两个服务。 |
+| `voxtype.service.d/justsay.conf` | drop-in | 加载 `~/.config/justsay/server.env`（向 Voxtype 提供 `VOXTYPE_WHISPER_API_KEY`），设置 `RUST_LOG=warn` 防止转写文本进入日志，并拉起上述两个服务。安装器还会设置 Voxtype `output.mode = "paste"`，避免长文本/混合文本触发 `wtype` 0.4/Chrome 的 F1 keycode 问题及首字符丢失。 |
 | `justsay-postprocess` | Voxtype `[output.post_process]` | 从 stdin 读取转写文本，应用可选 `~/.config/justsay/dictionary.json` 替换，重新清洗为单行后写到 stdout。无聚焦窗口时写入剪贴板、不输出文本并发送通知。 |
 | `Widget.qml` + `manifest.json` | Omarchy shell 插件 `justsay` | 顶栏图标。监视 Voxtype 状态文件（inotify）并轮询 `codex-dictation health --json`。 |
 | 菜单项 | `~/.config/omarchy/extensions/omarchy-menu.jsonc`，位于标记之间 | *Setup › Defaults › Dictation › Codex Dictation (cloud)*、*Remove › Dictation › Codex Dictation*；同时覆盖 Voxtype 行，使选择 Voxtype 时先恢复本地设置。 |
@@ -23,7 +23,7 @@
 - **语言 `auto`。** Voxtype remote 模式会忽略语言数组，只使用第一个值；不设置语言可让上游自动识别中文、英文和中英混说。
 - **绝不静默回退。** 桥接或上游失败时，Voxtype 报错且不插入内容；Codex Dictation 绝不会切换到本地模型或付费 API。
 
-## 失败场景（在 Omarchy 4.5 / Voxtype 1.3.2 / justsay-codex-bridge 0.3.0 上验证）
+## 失败场景（在 Omarchy 4.5 / Voxtype 1.3.2 / justsay-codex-bridge 0.4.0 上验证）
 
 | 条件 | 结果 |
 |---|---|

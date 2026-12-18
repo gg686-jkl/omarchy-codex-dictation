@@ -16,8 +16,7 @@
 - **Omarchy 4.x** (Arch Linux, Hyprland/Wayland)
 - **Voxtype** installed and running: *Install › AI › Dictation › Voxtype*; verify with `systemctl --user is-active voxtype`
 - **Codex CLI logged in to ChatGPT**: run `codex login` once. It uses your existing ChatGPT subscription (`~/.codex/auth.json`), not an OpenAI API key.
-- **`jq`, `curl`, `python3`**: already included with Omarchy (no `ffmpeg` required)
-- **`parec`** (PipeWire/PulseAudio): optional; enables 48 kHz full-band capture. Without it Codex Dictation falls back to Voxtype's 16 kHz WAV.
+- **`jq`, `curl`, `python3`**: already included with Omarchy (no `ffmpeg` or `parec` required)
 - **Network access to ChatGPT**; no local ASR model or GPU is installed or started
 
 ## Install
@@ -41,7 +40,7 @@ git clone https://github.com/gg686-jkl/omarchy-codex-dictation.git && cd omarchy
 - Hold **Right Alt** in any app, speak, and release. Or press **Alt+Space** to toggle.
 - Prefer Caps Lock or another key: `codex-dictation shortcuts preset capslock` or `codex-dictation shortcuts` (supports mouse side buttons, F-keys and Hyprland chords).
 - Check the setup: `codex-dictation doctor`. Cancel a recording: `codex-dictation cancel`.
-- Output is single-line and never presses Enter. With no focused input window, text goes to the clipboard and you get a notification.
+- Output is single-line and never presses Enter. Voxtype inserts it in **paste mode** (`Ctrl+V`, terminals `Ctrl+Shift+V`) to avoid the `wtype`/Chrome F1 bug and first-character drops; the original clipboard is restored. With no focused input window, text stays on the clipboard and you get a notification.
 
 ## Documentation
 

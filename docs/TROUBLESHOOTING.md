@@ -7,7 +7,7 @@
 - **No-focus protection:** with no focused input window, the text goes to the clipboard and you get a notification instead of blind typing.
 - **Preflight:** before recording, Codex Dictation checks the local bridge, your Codex login (missing/expired) and basic network connectivity, so you don't talk into nothing.
 - **Loud failures, no silent downgrade:** a bridge crash, timeout, rate limit or upstream error inserts nothing and sends a notification explaining why. systemd restarts a crashed bridge. Codex Dictation never quietly falls back to a local model or a paid API.
-- **No persistent recordings/transcripts:** audio stays in memory (including a short-lived memory-backed capture file consumed once by the bridge). Neither Codex Dictation nor the bridge stores audio or transcripts.
+- **No persistent recordings/transcripts:** audio stays in memory; neither Codex Dictation nor the bridge stores audio or transcripts.
 
 ## Common issues
 
@@ -16,10 +16,11 @@
 | "login expired" | run `codex login` (or open Codex once to refresh the login) |
 | "cloud bridge is not running" | `systemctl --user restart justsay-asr`, then run `codex-dictation doctor` |
 | nothing typed; text is on the clipboard | no input window had focus. Click into the input and paste. |
-| works in some apps only | Voxtype types with `wtype`. See Voxtype's docs for `dotool` and other drivers. |
+| works in some apps only | ensure `output.mode = "paste"` (run `codex-dictation install`); paste mode works in Chrome/terminals without `wtype` per-character typing |
+| Chrome opens `support.google.com/chrome` / long text only half inserted | `wtype` 0.4 assigns long mixed text to keycode 59 (F1). Run `codex-dictation install` to switch Voxtype to paste mode. |
+| first characters missing / mixed Chinese-English accuracy poor | Run `codex-dictation install`; this switches to paste mode and removes the legacy WebRTC clean-mic config and `PIPEWIRE_NODE` override. See [Audio](AUDIO.md). |
 | Caps Lock toggles uppercase | ensure `codex-dictation doctor` reports `caps:none`; if `~/.config/hypr/input.lua` overrides `kb_options`, add `caps:none` there and run `hyprctl reload` |
 | shortcut does nothing / duplicates | run `codex-dictation shortcuts show`, then `codex-dictation shortcuts apply`; check `hyprctl configerrors` |
-| audio falls back to 16 kHz warning | install `parec` or fix `PIPEWIRE_NODE` / `justsay-mic-clean`; see [Audio](AUDIO.md) |
 | invalid `shortcuts.json` | fix it or run `codex-dictation shortcuts reset` |
 
 ## Diagnostics and logs
@@ -32,7 +33,7 @@ codex-dictation shortcuts show
 journalctl --user -u justsay-asr -u justsay-watch -u voxtype -n 50
 ```
 
-`codex-dictation doctor` checks Voxtype mode, the bridge identity, shortcut hook, Caps Lock state, clean-mic node, auto-submit, key-file permissions and loopback authentication. See [Architecture](ARCHITECTURE.md) for the failure matrix.
+`codex-dictation doctor` checks Voxtype mode, paste output mode, the bridge identity, shortcut hook, Caps Lock state, auto-submit, key-file permissions and loopback authentication. See [Architecture](ARCHITECTURE.md) for the failure matrix.
 
 ## Freeing the local Whisper model (optional)
 

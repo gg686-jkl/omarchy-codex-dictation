@@ -16,10 +16,17 @@ bridge = importlib.util.module_from_spec(spec)
 loader.exec_module(bridge)
 
 
-def test_wav():
-    data = bridge.pcm48_to_wav(b'\x01\x00' * 48000)
-    with wave.open(io.BytesIO(data), 'rb') as w:
-        assert (w.getframerate(), w.getnchannels(), w.getnframes(), w.getsampwidth()) == (48000, 1, 48000, 2)
+def test_wav_info():
+    buf = io.BytesIO()
+    with wave.open(buf, 'wb') as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b'\x01\x00' * 8000)
+    info = bridge.describe_wav(buf.getvalue())
+    assert info is not None
+    rate, channels, seconds = info
+    assert (rate, channels) == (16000, 1) and abs(seconds - 0.5) < 1e-6
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -67,6 +74,6 @@ def test_keepalive():
         thread.join()
 
 
-test_wav()
+test_wav_info()
 test_keepalive()
 print('bridge tests passed')

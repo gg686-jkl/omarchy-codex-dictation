@@ -1,13 +1,13 @@
 # 音频与麦克风
 
-Codex Dictation 不使用本地 ASR，也不需要 GPU。Voxtype 负责录音状态、OSD 和文本输入，Codex Dictation 适配器负责采集用于云端转写的音频。
+Codex Dictation 不使用本地 ASR，也不需要 GPU。Voxtype 负责录音状态、OSD 和文本输出；Codex Dictation 适配器触发 Voxtype，本地桥接把完整 WAV 上传到云端转写。
 
 ## 音频如何进入云端
 
-- Voxtype 的 remote-WAV 路径固定输出 16 kHz WAV。为了对齐 Codex Desktop，Codex Dictation 适配器在 Voxtype 录音期间还会以 **48 kHz 单声道** 并行采集干净麦克风（`parec`，写入 `$XDG_RUNTIME_DIR/justsay/` 下的内存临时文件）。
-- 桥接只消费一次该临时文件，在内存中封装为 **48 kHz 单声道 WAV**（不再启动 `ffmpeg`），再携带 Codex Desktop 请求头和你的 Codex 登录上传到 `chatgpt.com/backend-api/transcribe`。
-- 如果并行采集不可用（缺少 `parec`、`PIPEWIRE_NODE` 无效或采集为空），桥接会回退到 Voxtype 的 16 kHz WAV，确保听写仍可用。桥接日志只记录格式、时长、字节数等元数据，从不记录音频或转写文本。
-- 音频只在内存和短生命周期的内存临时文件中处理；Codex Dictation 和桥接都不会在持久磁盘上保存录音或转写记录。
+- Voxtype 从其配置的输入源（系统默认麦克风）录音，并把标准的 remote-WAV（16 kHz 单声道）发送给本地桥接。
+- 桥接校验 WAV 元数据后，直接携带 Codex Desktop 请求头和你的 Codex 登录上传到 `chatgpt.com/backend-api/transcribe`。不再启动 `ffmpeg`，不做并行采集，也不使用虚拟麦克风。
+- 不再安装或推荐 PipeWire/WebRTC 干净麦克风滤镜。旧版本曾提供可选的 `~/.config/pipewire/pipewire.conf.d/60-justsay-webrtc-mic.conf` 和 `PIPEWIRE_NODE=justsay-mic-clean`；该滤镜的高通、降噪、自动增益和回声消除会吞掉句首，并让中英混合识别变差。当前安装器会停用这份旧配置并移除该覆盖，恢复到原始默认麦克风路径。
+- 桥接只记录格式、时长、字节数等元数据，从不记录音频或转写文本。音频只在内存中处理，不写入持久磁盘。
 
 检查音频链路：
 
@@ -16,51 +16,19 @@ codex-dictation doctor
 journalctl --user -u justsay-asr -n 10 -o cat
 ```
 
-`codex-dictation doctor` 会检查 `parec` 以及配置的 `PIPEWIRE_NODE` 是否存在；节点不存在时会警告将回退到 16 kHz。
+## 文本插入与 Chrome
 
-## 可选：WebRTC 干净麦克风
+Codex Dictation 让 Voxtype 使用 **粘贴模式**（`output.mode = "paste"`、`paste_keys = "auto"`、`restore_clipboard = true`），而不是逐字符的 `type` 模式：
 
-浏览器和桌面聊天软件默认对麦克风启用 WebRTC 高通滤波、降噪和自动增益，而 Voxtype 直接采集原始 PCM。如果笔记本内置麦底噪偏大，或从睡眠唤醒时存在直流爆音，可以添加一个专用的 PipeWire WebRTC 虚拟输入源，例如放到 `~/.config/pipewire/pipewire.conf.d/60-justsay-webrtc-mic.conf`：
+- 粘贴模式把转写文本复制到剪贴板，然后发送一次粘贴快捷键：普通应用用 `Ctrl+V`，终端用 `Ctrl+Shift+V`。不会按回车。
+- 这可以避开 `wtype` 0.4 在 Wayland Chromium 上的已知问题：长文本包含大量不同字符时，`wtype` 会把字符依次映射到递增的 keycode，其中一个可能落到 keycode 59（F1），导致 Chrome 打开 `https://support.google.com/chrome` 并丢掉后面的文字。同时也能避免虚拟键盘 keymap 重载时开头字符被吞。
+- 原来的剪贴板内容会在粘贴后于后台恢复。如果没有聚焦输入窗口，`justsay-postprocess` 仍使用原有的剪贴板回退并弹窗提示。
 
-```hocon
-context.modules = [
-  {
-    name = libpipewire-module-echo-cancel
-    args = {
-      library.name = "aec/libspa-aec-webrtc"
-      monitor.mode = true
-      audio.rate = 48000
-      audio.channels = 1
-      audio.position = [ MONO ]
-      aec.args = {
-        webrtc.high_pass_filter = true
-        webrtc.noise_suppression = true
-        webrtc.gain_control = true
-        webrtc.transient_suppression = false
-      }
-      capture.props = {
-        node.name = "justsay-mic-capture"
-        node.description = "Codex Dictation Mic Raw Capture"
-        node.passive = true
-      }
-      source.props = {
-        node.name = "justsay-mic-clean"
-        node.description = "Codex Dictation Clean Mic (WebRTC)"
-        priority.session = 100
-        priority.driver = 100
-      }
-    }
-  }
-]
-```
-
-然后仅将 Voxtype / Codex Dictation 路由到该输入源（避免浏览器和聊天软件做二次 WebRTC 处理）：在 `~/.config/justsay/server.env` 追加 `PIPEWIRE_NODE=justsay-mic-clean`，并重启 PipeWire 与 Voxtype：
+可以用下面的命令确认：
 
 ```bash
-systemctl --user restart pipewire pipewire-pulse wireplumber voxtype.service
+codex-dictation doctor
 ```
-
-如果没有设置 `PIPEWIRE_NODE`，适配器和 Voxtype 会使用系统默认输入源（并行采集仍请求 48 kHz）。
 
 ## 更长的单次录音
 

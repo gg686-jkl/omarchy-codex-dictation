@@ -140,7 +140,7 @@ check "shortcuts dispatch through justsay CLI" bash -c "XDG_CONFIG_HOME='$T/scfg
 check "generated shortcuts Lua parses" bash -c "command -v luajit >/dev/null || exit 0; luajit -bl '$T/scfg/justsay/shortcuts.lua' >/dev/null"
 
 echo "# bridge (offline)"
-check "bridge WAV header and keep-alive reuse" python3 -I -B "$ROOT/tests/bridge-test.py"
+check "bridge WAV metadata and keep-alive reuse" python3 -I -B "$ROOT/tests/bridge-test.py"
 
 echo "# plugin manifest"
 if command -v omarchy-plugin-validate >/dev/null; then

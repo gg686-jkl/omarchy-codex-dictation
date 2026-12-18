@@ -3,7 +3,7 @@
 # User-level only: never needs root, never touches ~/.codex/.
 set -euo pipefail
 
-JUSTSAY_VERSION="0.3.0"
+JUSTSAY_VERSION="0.4.0"
 
 # --- paths (all overridable for tests) ---------------------------------------
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -44,6 +44,9 @@ whisper|remote_endpoint|"http://127.0.0.1:$port"
 whisper|remote_timeout_secs|60
 whisper|language|"auto"
 whisper|remote_send_auto_language|false
+output|mode|"paste"
+output|paste_keys|"auto"
+output|restore_clipboard|true
 output|fallback_to_clipboard|true
 output|auto_submit|false
 text|smart_auto_submit|false
@@ -192,6 +195,7 @@ install_service() {
   say "Cloud bridge service ($UNIT)"
   mkdir -p "$ENV_DIR" "$UNIT_DIR/voxtype.service.d"
   chmod 700 "$ENV_DIR"
+  cleanup_legacy_mic
   if [[ ! -s $ENV_FILE ]]; then
     local key port; key=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'); port=$(pick_port)
     (umask 077; printf 'JUSTSAY_PORT=%s\nCODEX_ASR_SERVER_KEY=%s\nVOXTYPE_WHISPER_API_KEY=%s\n' "$port" "$key" "$key" >"$ENV_FILE")
@@ -210,6 +214,23 @@ install_service() {
   sysd restart "$UNIT"
   local _i; for _i in $(seq 1 30); do healthz 1 && break; sleep 0.2; done
   healthz 1 && ok "listening on 127.0.0.1:$(port)" || die "$UNIT did not become healthy; see: journalctl --user -u $UNIT"
+}
+
+cleanup_legacy_mic() {
+  local legacy="$CONFIG_HOME/pipewire/pipewire.conf.d/60-justsay-webrtc-mic.conf"
+  if [[ -f $legacy ]] && grep -q 'justsay-mic-clean' "$legacy" 2>/dev/null && grep -q 'libspa-aec-webrtc' "$legacy" 2>/dev/null; then
+    mkdir -p "$STATE_DIR/backups"
+    local dest="$STATE_DIR/backups/disabled-60-justsay-webrtc-mic.conf"
+    mv -f -- "$legacy" "$dest"
+    warn "disabled legacy WebRTC clean-mic config (backup: $dest); using the default microphone"
+  fi
+  if [[ -f $ENV_FILE ]] && grep -q '^PIPEWIRE_NODE=' "$ENV_FILE" 2>/dev/null; then
+    local tmp; tmp=$(mktemp "$ENV_FILE.tmp.XXXXXX")
+    chmod 600 "$tmp"
+    grep -v '^PIPEWIRE_NODE=' "$ENV_FILE" >"$tmp" || true
+    mv -f -- "$tmp" "$ENV_FILE"
+    ok "removed legacy PIPEWIRE_NODE override from $ENV_FILE"
+  fi
 }
 
 backup() {
@@ -290,7 +311,6 @@ register_omarchy() {
 cmd_install() {
   have voxtype || die "Voxtype is not installed. Install it first: Omarchy menu › Install › AI › Dictation › Voxtype"
   for t in jq curl python3; do have $t || die "missing dependency: $t"; done
-  have parec || warn "parec not found: 48 kHz parallel capture is unavailable (falls back to Voxtype's 16 kHz WAV)"
   mkdir -p "$STATE_DIR"
   install_files
   EDIT="$APP_DIR/bin/justsay-edit"
@@ -394,21 +414,10 @@ cmd_doctor() {
   else
     warn "shortcuts not configured yet (run: codex-dictation shortcuts apply)"
   fi
-  local node
-  node=$(env_get PIPEWIRE_NODE 2>/dev/null || true)
-  if ! have parec; then
-    warn "parec missing: 48 kHz parallel capture disabled (falls back to Voxtype 16 kHz WAV)"
-  elif [[ -n $node ]]; then
-    if have pactl && pactl list short sources 2>/dev/null | awk '{print $2}' | grep -qx "$node"; then
-      ok "clean mic node: $node (48 kHz parallel capture)"
-    else
-      warn "PIPEWIRE_NODE=$node not found; parallel 48 kHz capture falls back to Voxtype 16 kHz WAV"
-    fi
-  else
-    ok "clean mic: default source (48 kHz parallel capture)"
-  fi
+  local outmode; outmode=$("$EDIT" toml-get "$VOX_CONFIG" output mode 2>/dev/null || echo '?')
+  [[ $outmode == '"paste"' ]] && ok "Voxtype output mode: paste (Chrome/terminal safe)" || warn "Voxtype output mode is $outmode; re-run: codex-dictation install"
   local health; health=$(curl -fsS -m 2 "http://127.0.0.1:$(port)/healthz" 2>/dev/null || true)
-  [[ $health == *justsay-codex-bridge* ]] && ok "bridge: Codex Desktop protocol (48 kHz WAV, keep-alive)" || warn "bridge is not the Codex Dictation Codex Desktop bridge"
+  [[ $health == *justsay-codex-bridge* ]] && ok "bridge: Codex Desktop protocol (WAV, keep-alive)" || warn "bridge is not the Codex Dictation Codex Desktop bridge"
   [[ $("$EDIT" toml-get "$VOX_CONFIG" output auto_submit 2>/dev/null) == false ]] && ok "auto_submit disabled" || warn "auto_submit not disabled"
   [[ $(stat -c %a "$ENV_FILE" 2>/dev/null) == 600 ]] && ok "key file is 0600" || warn "key file missing or not 0600"
   ss -Hltn 2>/dev/null | awk '{print $4}' | grep -E ":$(port)\$" | grep -qv '^127\.0\.0\.1:' && warn "port $(port) is bound beyond loopback!" || ok "bridge bound to loopback only"

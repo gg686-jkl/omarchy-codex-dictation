@@ -5,8 +5,9 @@ Voxtype (remote Whisper mode) records WAV and POSTs it to this loopback
 OpenAI-compatible endpoint.  Codex Dictation:
 
 * validates the local API key (Authorization: Bearer <CODEX_ASR_SERVER_KEY>);
-* wraps the 48 kHz monoaural PCM capture in a WAV container (no external
-  encoder or ffmpeg process);
+* forwards Voxtype's WAV recording directly to the endpoint (no external
+  encoder, ffmpeg process or intermediate capture), keeping the original
+  microphone audio path;
 * forwards it to https://chatgpt.com/backend-api/transcribe using the
   ChatGPT/Codex login in ~/.codex/auth.json (no API key, no local model, no GPU);
 * keeps the upstream TLS connection alive and prewarms it on health checks so
@@ -24,7 +25,6 @@ import os
 import re
 import signal
 import ssl
-import struct
 import sys
 import threading
 import time
@@ -107,20 +107,6 @@ def describe_wav(data):
             return rate, channels, seconds
     except Exception:
         return None
-
-
-def pcm48_to_wav(pcm):
-    """Wrap raw s16le mono 48 kHz PCM in a minimal RIFF/WAVE container."""
-    if len(pcm) % 2:
-        pcm = pcm[:-1]
-    if len(pcm) < 2:
-        raise BridgeError(400, "Could not decode the recorded audio")
-    header = (
-        b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE"
-        + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 48000, 96000, 2, 16)
-        + b"data" + struct.pack("<I", len(pcm))
-    )
-    return header + pcm
 
 
 class UpstreamClient:
@@ -238,30 +224,6 @@ class UpstreamClient:
 
 
 UPSTREAM = UpstreamClient()
-
-
-def take_parallel_capture():
-    """Adapter records the clean PipeWire mic at 48 kHz while Voxtype records.
-
-    Voxtype's remote-wav path always downsamples to 16 kHz, so the adapter keeps
-    this temporary raw capture in $XDG_RUNTIME_DIR/justsay.  It is memory-backed
-    and consumed once; fall back to Voxtype's WAV when absent or stale.
-    """
-    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
-    path = os.path.join(runtime, "justsay", "capture.raw")
-    try:
-        st = os.stat(path)
-        if st.st_size < 100 or time.time() - st.st_mtime > 120:
-            return None
-        with open(path, "rb") as f:
-            data = f.read()
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
-        return data if len(data) >= 100 else None
-    except OSError:
-        return None
 
 
 def transcribe_audio(audio, content_type="audio/wav", filename="audio.wav"):
@@ -399,7 +361,7 @@ class Handler(BaseHTTPRequestHandler):
             # Called by the adapter before each recording: overlap TLS setup
             # with the user speaking instead of paying it after key release.
             UPSTREAM.warm_async()
-            self._json(200, {"ok": True, "bridge": "justsay-codex-bridge", "audio": "wav-48k"})
+            self._json(200, {"ok": True, "bridge": "justsay-codex-bridge", "audio": "wav"})
         else:
             self._json(404, {"error": {"message": "not found"}})
 
@@ -433,17 +395,12 @@ class Handler(BaseHTTPRequestHandler):
             if not item:
                 raise BridgeError(400, "Missing audio file")
             audio, _ = item
-            parallel = take_parallel_capture()
-            if parallel:
-                payload = pcm48_to_wav(parallel)
-                meta = f"pcm48k 1ch {len(parallel) / (48000.0 * 2):.1f}s"
-            else:
-                info = describe_wav(audio)
-                if not info:
-                    raise BridgeError(400, "Could not decode the recorded audio")
-                rate, channels, seconds = info
-                meta = f"wav {rate}Hz {channels}ch {seconds:.1f}s"
-                payload = audio
+            info = describe_wav(audio)
+            if not info:
+                raise BridgeError(400, "Could not decode the recorded audio")
+            rate, channels, seconds = info
+            meta = f"wav {rate}Hz {channels}ch {seconds:.1f}s"
+            payload = audio
             if not SLOTS.acquire(timeout=UPSTREAM_TIMEOUT):
                 raise BridgeError(429, "Bridge is busy")
             upstream_started = time.monotonic()
@@ -476,7 +433,7 @@ def main():
         threading.Thread(target=server.shutdown, daemon=True).start()
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    log(f"listening on {HOST}:{PORT} (Codex Desktop protocol, 48 kHz WAV, keep-alive)")
+    log(f"listening on {HOST}:{PORT} (Codex Desktop protocol, WAV, keep-alive)")
     UPSTREAM.warm_async()
     try:
         server.serve_forever(poll_interval=0.2)

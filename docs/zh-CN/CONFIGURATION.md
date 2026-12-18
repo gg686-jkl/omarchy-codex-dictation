@@ -55,7 +55,7 @@ codex-dictation shortcuts apply                       # 手动修改 JSON 后重
   "opencc": "t2s",
   "replacements": {
     "vox type": "Voxtype",
-    "codex asr": "codex-asr",
+    "codex dictation": "Codex Dictation",
     "omarchy": "Omarchy"
   }
 }
@@ -70,7 +70,7 @@ codex-dictation shortcuts apply                       # 手动修改 JSON 后重
 | `~/.config/justsay/shortcuts.json` | 用户快捷键偏好（卸载/重装后保留）。 |
 | `~/.config/justsay/shortcuts.lua` | 生成的 Omarchy 听写后端钩子，不要手工编辑。 |
 | `~/.config/justsay/dictionary.json` | 可选替换词表与 OpenCC 配置。 |
-| `~/.config/justsay/server.env` | 本地回环密钥与 `PIPEWIRE_NODE`（权限 0600，由安装器管理）。 |
+| `~/.config/justsay/server.env` | 本地回环密钥（权限 0600，由安装器管理）。 |
 | `~/.config/voxtype/config.toml` | 安装器修改的 Voxtype 配置；原始值记录在 `~/.local/state/justsay/state.json`。 |
 
 相关文档：[音频](AUDIO.md)、[排查](TROUBLESHOOTING.md)、[安装](INSTALL.md)。

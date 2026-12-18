@@ -1,13 +1,13 @@
 # Audio and microphone
 
-Codex Dictation never runs local ASR and never needs a GPU. Voxtype handles recording state, OSD and text insertion, while the Codex Dictation adapter captures the microphone for cloud transcription.
+Codex Dictation never runs local ASR and never needs a GPU. Voxtype handles recording state, OSD and output; the Codex Dictation adapter triggers Voxtype and the local bridge uploads the completed WAV for cloud transcription.
 
 ## How audio gets to the cloud
 
-- Voxtype's remote-WAV path hardcodes 16 kHz WAV. To match Codex Desktop, the Codex Dictation adapter also records the clean microphone at **48 kHz mono** while Voxtype records (`parec`, memory-backed file in `$XDG_RUNTIME_DIR/justsay/`).
-- The bridge consumes that temporary capture once, wraps it in a **48 kHz mono WAV** container in memory (no `ffmpeg` process), then uploads it to `chatgpt.com/backend-api/transcribe` with Codex Desktop's request headers and your Codex login.
-- If the parallel capture is unavailable (no `parec`, invalid `PIPEWIRE_NODE` or an empty recording), the bridge falls back to Voxtype's 16 kHz WAV so dictation still works. The bridge logs only format/duration/byte metadata, never audio or transcript text.
-- Audio is handled in memory and a short-lived memory-backed runtime file; neither Codex Dictation nor the bridge stores recordings or transcripts on persistent disk.
+- Voxtype records from its configured input (the system default microphone) and sends its standard remote-WAV recording (16 kHz mono) to the local bridge.
+- The bridge validates the WAV metadata and uploads it directly to `chatgpt.com/backend-api/transcribe` with Codex Desktop's request headers and your Codex login. There is no `ffmpeg` process, no parallel capture and no virtual microphone.
+- No PipeWire/WebRTC clean-mic filter is installed or recommended. Earlier versions documented an optional `~/.config/pipewire/pipewire.conf.d/60-justsay-webrtc-mic.conf` with `PIPEWIRE_NODE=justsay-mic-clean`; that filter applied noise suppression/AGC/echo cancellation and could swallow speech onsets and degrade mixed Chinese/English recognition. Current installs disable that legacy config and remove the override, returning to the raw default microphone path.
+- The bridge logs only format/duration/byte metadata, never audio or transcript text. Audio is handled in memory; nothing is stored on persistent disk.
 
 Check the audio path:
 
@@ -16,51 +16,19 @@ codex-dictation doctor
 journalctl --user -u justsay-asr -n 10 -o cat
 ```
 
-`codex-dictation doctor` verifies `parec` and whether the configured `PIPEWIRE_NODE` exists. If the node is missing, it warns that the bridge will fall back to 16 kHz.
+## Text insertion and Chrome
 
-## Optional: WebRTC clean microphone
+Codex Dictation configures Voxtype to use **paste mode** (`output.mode = "paste"`, `paste_keys = "auto"`, `restore_clipboard = true`) instead of per-character `type` mode:
 
-Browsers and desktop chat apps run WebRTC high-pass filtering, noise suppression and automatic gain control on the microphone, while Voxtype captures raw PCM. If your laptop's internal mic has a high noise floor or a wake-from-suspend DC pop, add a dedicated PipeWire WebRTC virtual source, for example `~/.config/pipewire/pipewire.conf.d/60-justsay-webrtc-mic.conf`:
+- Paste mode copies the transcript to the clipboard and sends one paste keystroke: `Ctrl+V` in normal apps, `Ctrl+Shift+V` in terminals. It never presses Enter.
+- This avoids a known `wtype` 0.4/Wayland Chromium bug: when a long text has many unique characters, `wtype` assigns sequential keycodes and one can land on keycode 59 (F1), which makes Chrome open `https://support.google.com/chrome` and drop the rest of the text. It also avoids first-character drops from virtual-keyboard keymap reloads.
+- The original clipboard is restored in the background after pasting. If there is no focused input window, `justsay-postprocess` keeps the existing clipboard fallback and shows a notification.
 
-```hocon
-context.modules = [
-  {
-    name = libpipewire-module-echo-cancel
-    args = {
-      library.name = "aec/libspa-aec-webrtc"
-      monitor.mode = true
-      audio.rate = 48000
-      audio.channels = 1
-      audio.position = [ MONO ]
-      aec.args = {
-        webrtc.high_pass_filter = true
-        webrtc.noise_suppression = true
-        webrtc.gain_control = true
-        webrtc.transient_suppression = false
-      }
-      capture.props = {
-        node.name = "justsay-mic-capture"
-        node.description = "Codex Dictation Mic Raw Capture"
-        node.passive = true
-      }
-      source.props = {
-        node.name = "justsay-mic-clean"
-        node.description = "Codex Dictation Clean Mic (WebRTC)"
-        priority.session = 100
-        priority.driver = 100
-      }
-    }
-  }
-]
-```
-
-Then route **only** Voxtype/Codex Dictation to that source (avoiding double WebRTC processing in browsers or chat apps) by appending `PIPEWIRE_NODE=justsay-mic-clean` to `~/.config/justsay/server.env` and restarting PipeWire and Voxtype:
+You can verify the settings with:
 
 ```bash
-systemctl --user restart pipewire pipewire-pulse wireplumber voxtype.service
+codex-dictation doctor
 ```
-
-If `PIPEWIRE_NODE` is not set, the adapter and Voxtype use the system default source (parallel capture still requests 48 kHz).
 
 ## Longer recordings
 

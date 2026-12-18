@@ -4,13 +4,13 @@
 
 | Piece | Where it lives once installed | Role |
 |---|---|---|
-| `omarchy-dictation-justsay` | `~/.local/bin` (symlink) | Omarchy dictation-backend adapter. `omarchy-dictation` calls it from the configured push-to-talk/toggle keys. It serializes presses with a flock, refuses to start when preflight fails, ignores presses while Voxtype is `recording` or `transcribing`, and runs the parallel 48 kHz clean-mic capture. |
+| `omarchy-dictation-justsay` | `~/.local/bin` (symlink) | Omarchy dictation-backend adapter. `omarchy-dictation` calls it from the configured push-to-talk/toggle keys. It serializes presses with a flock, refuses to start when preflight fails, ignores presses while Voxtype is `recording` or `transcribing`, and simply starts/stops Voxtype. |
 | `justsay` (`codex-dictation` alias) | `~/.local/bin` (symlink) | CLI: install, activate, deactivate, health, preflight, shortcuts, cancel, doctor, watch, cleanup, rollback, uninstall. |
 | `justsay-shortcuts` | `~/.local/share/justsay/bin` | Validates and manages `~/.config/justsay/shortcuts.json` and generates `~/.config/justsay/shortcuts.lua`, Omarchy's dictation-backend hook. |
 | `shortcuts.json` / `shortcuts.lua` | `~/.config/justsay` | User shortcut configuration and the generated Lua hook. The hook replaces Omarchy's dictation keys while `justsay` is selected, disables Caps Lock lock/Compose only when Caps Lock is chosen, and never edits `~/.config/hypr`. |
-| `justsay-asr.service` | `~/.config/systemd/user` | Runs `justsay-codex-bridge` on 127.0.0.1 only, with a local bearer key read from an env file (never on the command line) and systemd hardening. The bridge reads `~/.codex/auth.json`, wraps the 48 kHz PCM capture in WAV in memory, and calls the Codex Desktop transcribe endpoint over a keep-alive TLS connection prewarmed by `/healthz` while the user speaks. |
+| `justsay-asr.service` | `~/.config/systemd/user` | Runs `justsay-codex-bridge` on 127.0.0.1 only, with a local bearer key read from an env file (never on the command line) and systemd hardening. The bridge reads `~/.codex/auth.json`, uploads Voxtype's standard WAV directly, and calls the Codex Desktop transcribe endpoint over a keep-alive TLS connection prewarmed by `/healthz` while the user speaks. |
 | `justsay-watch.service` | `~/.config/systemd/user` | Follows Voxtype's journal for `Transcription failed` and maps each one to a notification. It keeps the last error in `$XDG_RUNTIME_DIR`, which is never persisted. |
-| `voxtype.service.d/justsay.conf` | drop-in | Loads `~/.config/justsay/server.env` (handing Voxtype `VOXTYPE_WHISPER_API_KEY` and any optional overrides such as `PIPEWIRE_NODE`), sets `RUST_LOG=warn` so transcripts never reach the journal, and pulls in the two services above. |
+| `voxtype.service.d/justsay.conf` | drop-in | Loads `~/.config/justsay/server.env` (handing Voxtype `VOXTYPE_WHISPER_API_KEY`), sets `RUST_LOG=warn` so transcripts never reach the journal, and pulls in the two services above. The installer also sets Voxtype `output.mode = "paste"` so long/mixed text avoids the `wtype` 0.4/Chrome F1 keycode bug and first-character drops. |
 | `justsay-postprocess` | Voxtype `[output.post_process]` | Reads the transcript on stdin, applies optional `~/.config/justsay/dictionary.json` replacements, re-sanitizes to a single line, and writes to stdout. With no focused window it uses the clipboard, prints nothing and sends a notification. |
 | `Widget.qml` + `manifest.json` | Omarchy shell plugin `justsay` | Bar icon. It watches Voxtype's state file (inotify) and polls `codex-dictation health --json`. |
 | menu rows | `~/.config/omarchy/extensions/omarchy-menu.jsonc`, between markers | *Setup › Defaults › Dictation › Codex Dictation (cloud)*, *Remove › Dictation › Codex Dictation*. They also override the Voxtype row so that picking Voxtype restores local settings first. |
@@ -23,7 +23,7 @@
 - **Language `auto`.** Voxtype's remote mode ignores language arrays and uses only the first entry. Leaving the language out lets the upstream detect zh, en and code-switched speech.
 - **No silent fallback.** If the bridge or upstream fails, Voxtype reports an error and inserts nothing. Codex Dictation never switches to a local model or a paid API.
 
-## Failure matrix (verified on Omarchy 4.5 / Voxtype 1.3.2 / justsay-codex-bridge 0.3.0)
+## Failure matrix (verified on Omarchy 4.5 / Voxtype 1.3.2 / justsay-codex-bridge 0.4.0)
 
 | Condition | What happens |
 |---|---|

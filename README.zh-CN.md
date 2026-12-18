@@ -16,8 +16,7 @@
 - **Omarchy 4.x**（Arch Linux / Hyprland / Wayland）
 - 已安装并运行 **Voxtype**：*Install › AI › Dictation › Voxtype*；用 `systemctl --user is-active voxtype` 检查
 - **Codex CLI 已登录 ChatGPT**：运行一次 `codex login`；使用现有的 ChatGPT 订阅登录（`~/.codex/auth.json`），不需要 OpenAI API Key
-- **`jq`、`curl`、`python3`**：Omarchy 默认自带（不再需要 `ffmpeg`）
-- **`parec`**（PipeWire/PulseAudio）：可选，用于 48 kHz 全频采集；缺少时回退到 Voxtype 的 16 kHz WAV
+- **`jq`、`curl`、`python3`**：Omarchy 默认自带（不再需要 `ffmpeg` 或 `parec`）
 - 需要能访问 ChatGPT 的网络；不会安装或启动任何本地 ASR 模型，也不使用 GPU
 
 ## 安装
@@ -41,7 +40,7 @@ git clone https://github.com/gg686-jkl/omarchy-codex-dictation.git && cd omarchy
 - 在任意应用中按住 **Right Alt** 说话，松开即输入；也可以按 **Alt+Space** 切换听写。
 - 想用 Caps Lock 或其他按键：`codex-dictation shortcuts preset capslock`，或运行 `codex-dictation shortcuts`（支持鼠标侧键、F 键和 Hyprland 组合键）。
 - 自检：`codex-dictation doctor`。取消当前录音：`codex-dictation cancel`。
-- 输出会压成单行且绝不按回车；没有聚焦输入窗口时，文字写入剪贴板并弹窗提示。
+- 输出会压成单行且绝不按回车。Voxtype 使用**粘贴模式**插入（普通应用 `Ctrl+V`，终端 `Ctrl+Shift+V`），避开 `wtype`/Chrome 的 F1 跳转和开头字符丢失问题；原剪贴板会在后台恢复。没有聚焦输入窗口时，文字保留在剪贴板并弹窗提示。
 
 ## 文档
 
