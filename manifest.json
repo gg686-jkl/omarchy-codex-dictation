@@ -5,7 +5,7 @@
   "version": "0.4.3",
   "author": "Codex Dictation contributors",
   "license": "MIT",
-  "description": "Cloud dictation for Omarchy: Voxtype + your ChatGPT/Codex login via a local Codex Desktop-protocol bridge (WAV, keep-alive TLS), paste-mode insertion for reliable Chrome and terminal input, and configurable push-to-talk shortcuts. Chinese, English and mixed speech, inserted once at the cursor.",
+  "description": "Cloud dictation for Omarchy: Voxtype + your ChatGPT/Codex login via a local Codex Desktop-protocol bridge, with paste-mode insertion and configurable shortcuts for Chinese/English mixed speech.",
   "kinds": ["bar-widget"],
   "activation": "on-demand",
   "entryPoints": {
